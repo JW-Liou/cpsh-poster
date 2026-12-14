@@ -5,19 +5,19 @@ import { IMAGE_MIME, IMAGE_QUALITY } from './logic.js';
 
 export const LAYOUT = {
   size: 1080,
-  maxWidth: 700,
-  top: 250,
-  bottom: 930,
-  maxFont: 64,
-  minFont: 30,
+  maxWidth: 640,
+  top: 320,
+  bottom: 800,
+  maxFont: 44,
+  minFont: 24,
   step: 2,
   lineHeight: 1.5,
   color: '#111',
   maxPages: 10,
 };
 
-// IG "Poster"-style look: heavy serif. Gravitas One has Latin only; Noto Serif TC (900) covers Chinese.
-export const FONT_STACK = '"Gravitas One", "Noto Serif TC", serif';
+// IG "Poster"-style look: heavy serif. Noto Serif TC (900) for both Chinese and Latin, so they match.
+export const FONT_STACK = '"Noto Serif TC", serif';
 export const TEMPLATE_URL = new URL('./assets/template.png', import.meta.url).href;
 
 const CLOSING = /^[，。、！？；：」』）)!?,.…]/;
@@ -131,8 +131,7 @@ export function loadAssets(sample = '') {
   });
   return Promise.all([
     assetsPromise,
-    document.fonts.load('64px "Gravitas One"', sample || 'A'),
-    document.fonts.load('64px "Noto Serif TC"', sample || '中'),
+    document.fonts.load('48px "Noto Serif TC"', sample || '中A'),
   ]).then(([assets]) => assets);
 }
 

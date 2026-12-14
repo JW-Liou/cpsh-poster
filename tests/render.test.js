@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutPages, LAYOUT } from '../site/render.js';
+import { layoutPages, LAYOUT, FONT_STACK } from '../site/render.js';
 
 const seg = new Intl.Segmenter('zh-Hant', { granularity: 'grapheme' });
 // Fake text metrics: ASCII letters/digits/space are 0.6em, everything else 1em.
@@ -17,7 +17,7 @@ const assertFits = (r) => {
 test('short text uses the largest font on one line', () => {
   const r = layoutPages('Hiu 三小啦', measure);
   assert.equal(r.pages.length, 1);
-  assert.equal(r.pages[0].fontSize, 64);
+  assert.equal(r.pages[0].fontSize, 44);
   assert.deepEqual(r.pages[0].lines, ['Hiu 三小啦']);
   assert.equal(r.tooLong, false);
 });
@@ -29,7 +29,7 @@ test('explicit newlines are kept', () => {
 test('200 Chinese chars fit one page at a smaller font', () => {
   const r = layoutPages('我'.repeat(200), measure);
   assert.equal(r.pages.length, 1);
-  assert.ok(r.pages[0].fontSize < 64);
+  assert.ok(r.pages[0].fontSize < 44);
   assertFits(r);
 });
 
@@ -72,4 +72,8 @@ test('medium-long text splits into a carousel at the minimum font', () => {
   for (const p of r.pages) assert.equal(p.fontSize, LAYOUT.minFont);
   assert.equal(r.pages.flatMap((p) => p.lines).join(''), '長'.repeat(900));
   assertFits(r);
+});
+
+test('one serif family for Chinese and Latin (no Gravitas One)', () => {
+  assert.equal(FONT_STACK, '"Noto Serif TC", serif');
 });
