@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutPages, LAYOUT, FONT_STACK, placeLines } from '../site/render.js';
+import { layoutPages, LAYOUT, FONT_STACK, FONT_WEIGHT, placeLines } from '../site/render.js';
 
 const seg = new Intl.Segmenter('zh-Hant', { granularity: 'grapheme' });
 // Fake text metrics: ASCII letters/digits/space are 0.6em, everything else 1em.
@@ -17,7 +17,7 @@ const assertFits = (r) => {
 test('short text uses the largest font on one line', () => {
   const r = layoutPages('Hiu 三小啦', measure);
   assert.equal(r.pages.length, 1);
-  assert.equal(r.pages[0].fontSize, 44);
+  assert.equal(r.pages[0].fontSize, 56);
   assert.deepEqual(r.pages[0].lines, ['Hiu 三小啦']);
   assert.equal(r.tooLong, false);
 });
@@ -29,7 +29,7 @@ test('explicit newlines are kept', () => {
 test('200 Chinese chars fit one page at a smaller font', () => {
   const r = layoutPages('我'.repeat(200), measure);
   assert.equal(r.pages.length, 1);
-  assert.ok(r.pages[0].fontSize < 44);
+  assert.ok(r.pages[0].fontSize < 56);
   assertFits(r);
 });
 
@@ -74,8 +74,16 @@ test('medium-long text splits into a carousel at the minimum font', () => {
   assertFits(r);
 });
 
-test('one rounded family for Chinese and Latin (jf 粉圓 / Huninn)', () => {
-  assert.equal(FONT_STACK, '"Huninn", sans-serif');
+test('matches the IG posts: heavy serif for Latin, bold sans for Chinese', () => {
+  // index.html loads Noto Serif only at 900 and Noto Sans TC only at 700, so asking for 900
+  // gives Latin 900 and Chinese 700 (nearest loaded weight, no synthetic bold).
+  assert.equal(FONT_STACK, '"Noto Serif", "Noto Sans TC", sans-serif');
+  assert.equal(FONT_WEIGHT, 900);
+});
+
+test('size and spacing measured from the existing posts: 56px, line height 1.2', () => {
+  assert.equal(LAYOUT.maxFont, 56);
+  assert.equal(LAYOUT.lineHeight, 1.2);
 });
 
 test('text block is centred on the template white box (x 97–983, y 109–994)', () => {

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif:wght@900&family=Noto+Sans+TC:wght@700&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#ddd;display:flex;flex-wrap:wrap;gap:8px;padding:8px}img{width:360px;height:360px}</style>
+</head><body>
+<script type="module">
+import { renderImages } from './render.js';
+const samples = ['Hiu 三小啦', '君君求放過😂🙏',
+ '可不可以請特教班老師多注意特教班的學生\n告訴他們在路上可以不要亂搭訕別人嗎\n同一個人每次看到都要被他搭話\n「你最近好嗎」「我不是壞人」\n真的不是很舒服……'];
+for (const t of samples) {
+  const { blobs } = await renderImages(t);
+  for (const b of blobs) { const i = new Image(); i.src = URL.createObjectURL(b); document.body.append(i); }
+}
+document.title = 'done';
+</script></body></html>

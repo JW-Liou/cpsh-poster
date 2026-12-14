@@ -10,16 +10,19 @@ export const LAYOUT = {
   bottom: 792,
   centerX: 540,      // centre of the template's white box (x 97–983, y 109–994)
   centerY: 551.5,
-  maxFont: 44,
+  maxFont: 56,       // measured from the account's existing posts
   minFont: 24,
   step: 2,
-  lineHeight: 1.5,
+  lineHeight: 1.2,
   color: '#111',
   maxPages: 10,
 };
 
-// Rounded look: jf 粉圓 (Google Fonts "Huninn") covers Chinese and Latin, so both match.
-export const FONT_STACK = '"Huninn", sans-serif';
+// Matches the account's posts (IG story text): heavy serif Latin, bold sans Chinese.
+// index.html loads Noto Serif only at 900 and Noto Sans TC only at 700; requesting 900
+// therefore draws Latin at 900 and Chinese at 700 (nearest loaded weight, no fake bold).
+export const FONT_STACK = '"Noto Serif", "Noto Sans TC", sans-serif';
+export const FONT_WEIGHT = 900;
 export const TEMPLATE_URL = new URL('./assets/template.png', import.meta.url).href;
 
 const CLOSING = /^[，。、！？；：」』）)!?,.…]/;
@@ -120,7 +123,7 @@ export function layoutPages(text, measure, opts = LAYOUT) {
   return { pages: pages.slice(0, opts.maxPages), tooLong };
 }
 
-const fontFor = (size) => `${size}px ${FONT_STACK}`;
+const fontFor = (size) => `${FONT_WEIGHT} ${size}px ${FONT_STACK}`;
 
 let assetsPromise;
 /** Loads the template image and the web fonts (for the characters in `sample`). */
@@ -133,7 +136,8 @@ export function loadAssets(sample = '') {
   });
   return Promise.all([
     assetsPromise,
-    document.fonts.load('44px "Huninn"', sample || '中A'),
+    document.fonts.load('900 56px "Noto Serif"', sample || 'A'),
+    document.fonts.load('700 56px "Noto Sans TC"', sample || '中'),
   ]).then(([assets]) => assets);
 }
 
