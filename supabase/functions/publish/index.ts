@@ -32,24 +32,26 @@ Deno.serve(async (req) => {
     return json({ error: 'publish_failed', message }, status);
   };
 
-  const [igUserId, token] = await Promise.all([getSecret(db, 'ig_user_id'), getSecret(db, 'ig_access_token')]);
-  if (!igUserId || !token) return fail('尚未設定 IG 使用者 ID 或 access token', 400);
-
-  const imageUrls = (paths as string[]).map((p) => `${SUPABASE_URL}/storage/v1/object/public/posts/${p}`);
+  // From here on, every path must leave the row 'published' or 'failed' — never stuck in 'publishing'.
   try {
+    const [igUserId, token] = await Promise.all([getSecret(db, 'ig_user_id'), getSecret(db, 'ig_access_token')]);
+    if (!igUserId || !token) return await fail('尚未設定 IG 使用者 ID 或 access token', 400);
+
+    const imageUrls = (paths as string[]).map((p) => `${SUPABASE_URL}/storage/v1/object/public/posts/${p}`);
     const { mediaId, permalink } = await publishImages({ fetchFn: fetch, igUserId, token, imageUrls });
-    const { error } = await db.from('tells').update({
+    const done = {
       status: 'published',
       ig_media_id: mediaId,
       ig_permalink: permalink,
       published_at: new Date().toISOString(),
       image_paths: paths,
       error: null,
-    }).eq('id', tellId);
-    if (error) return json({ ok: true, mediaId, permalink, warning: error.message });
-    return json({ ok: true, mediaId, permalink });
+    };
+    let { error } = await db.from('tells').update(done).eq('id', tellId);
+    if (error) ({ error } = await db.from('tells').update(done).eq('id', tellId)); // one retry
+    return json({ ok: true, mediaId, permalink, ...(error ? { warning: error.message } : {}) });
   } catch (e) {
     const step = (e as { step?: string }).step;
-    return fail(`${step ? `[${step}] ` : ''}${(e as Error).message ?? String(e)}`);
+    return await fail(`${step ? `[${step}] ` : ''}${(e as Error).message ?? String(e)}`);
   }
 });

@@ -1,3 +1,5 @@
+import { IMAGE_MIME, IMAGE_QUALITY } from './logic.js';
+
 // Lays out submission text on the CPSH_1992 template and draws it to PNG.
 // layoutPages and helpers are pure (tested in Node); loadAssets/drawPage/renderImages need a browser.
 
@@ -157,7 +159,7 @@ function canvasMeasure(ctx) {
   };
 }
 
-/** Renders every page of `text` to PNG blobs. */
+/** Renders every page of `text` to JPEG blobs (Instagram accepts JPEG only). */
 export async function renderImages(text) {
   const { template } = await loadAssets(text);
   const canvas = document.createElement('canvas');
@@ -167,7 +169,7 @@ export async function renderImages(text) {
   const blobs = [];
   for (const page of pages) {
     drawPage(ctx, template, page);
-    blobs.push(await new Promise((r) => canvas.toBlob(r, 'image/png')));
+    blobs.push(await new Promise((r) => canvas.toBlob(r, IMAGE_MIME, IMAGE_QUALITY)));
   }
   return { blobs, tooLong, pageCount: pages.length };
 }

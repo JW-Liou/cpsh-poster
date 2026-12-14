@@ -136,3 +136,30 @@ test('refreshIgToken returns new token and expiry about 60 days out', async () =
   assert.equal(calls[0].query.access_token, 'old');
   assert.equal(IG_API, 'https://graph.instagram.com');
 });
+
+test('a hung IG request times out instead of hanging forever', async () => {
+  const hang = (url, init = {}) => new Promise((_, reject) => {
+    init.signal?.addEventListener('abort', () => reject(new DOMException('timed out', 'TimeoutError')));
+  });
+  await assert.rejects(
+    publishImages({ ...base, fetchFn: hang, imageUrls: ['u'], requestTimeoutMs: 20 }),
+    (e) => e instanceof IgError && e.step === 'container',
+  );
+});
+
+test('the access token never appears in error messages', async () => {
+  const leaky = async (url) => { throw new TypeError(`error sending request for url (${url})`); };
+  await assert.rejects(publishImages({ ...base, token: 'SECRET123', fetchFn: leaky, imageUrls: ['u'] }),
+    (e) => !e.message.includes('SECRET123'));
+  const { fetchFn } = fakeIg({
+    'POST /123/media': [ok({ id: 'c1' })],
+    'GET /c1': ['throw'],
+  });
+  const leakyStatus = async (url, init) => {
+    if (String(url).includes('/c1')) throw new TypeError(`error sending request for url (${url})`);
+    return fetchFn(url, init);
+  };
+  await assert.rejects(publishImages({ ...base, token: 'SECRET123', fetchFn: leakyStatus, imageUrls: ['u'] }),
+    (e) => e.step === 'status' && !e.message.includes('SECRET123'));
+  await assert.rejects(refreshIgToken(leaky, 'SECRET123'), (e) => e.step === 'refresh' && !e.message.includes('SECRET123'));
+});

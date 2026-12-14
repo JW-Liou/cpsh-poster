@@ -19,9 +19,16 @@ Deno.serve(async (req) => {
   try {
     const { accessToken, expiresAt: next } = await refreshIgToken(fetch, token);
     await setSecretValue(db, 'ig_access_token', accessToken);
-    await setStatus(db, { ig_token_expires_at: next.toISOString(), ig_token_refreshed_at: new Date().toISOString() });
-    return json({ ok: true, expiresAt: next.toISOString() });
+    await setStatus(db, {
+      ig_token_expires_at: next.toISOString(),
+      ig_token_refreshed_at: new Date().toISOString(),
+      ig_refresh_error: null,
+    });
+    return json({ ok: true });
   } catch (e) {
-    return json({ error: 'refresh_failed', message: (e as Error).message }, 502);
+    // Detail goes to app_status (readable only when logged in), never to this public response.
+    const message = String((e as Error).message ?? e).split(token).join('***');
+    await setStatus(db, { ig_refresh_error: `${new Date().toISOString()} ${message}` });
+    return json({ error: 'refresh_failed' }, 502);
   }
 });

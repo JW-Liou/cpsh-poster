@@ -1,6 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { renderImages } from './render.js';
+import { IMAGE_MIME, imagePath, textToPublish, cardActions } from './logic.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
@@ -125,13 +126,14 @@ function card(t) {
     badge.textContent = `1/${pageCount}`;
     node.dataset.tooLong = tooLong ? '1' : '';
     const pub = actions.querySelector('[data-act="publish"]');
-    if (pub && t.status !== 'publishing') {
+    if (pub && pub.textContent !== '發布中…') {
       pub.disabled = tooLong;
-      pub.textContent = tooLong ? '太長，請編輯' : '發布';
+      pub.textContent = tooLong ? '太長，請編輯' : (t.status === 'new' || t.status === 'skipped' ? '發布' : '重試');
     }
   });
   paint(textOf(t));
 
+  const can = cardActions(t);
   if (t.status === 'published') {
     note.append(el('span', { class: 'good' }, `已發布 ✓ ${fmtTime(t.published_at)} `));
     if (t.ig_permalink) note.append(el('a', { href: t.ig_permalink, target: '_blank', rel: 'noopener' }, '在 IG 查看'));
@@ -141,17 +143,21 @@ function card(t) {
     note.append(el('span', { class: 'bad' }, `失敗：${t.error ?? '未知原因'}`), el('br'),
       el('span', { class: 'hint' }, '請先到 IG 確認是否已發出，再按重試。'));
   }
-  if (t.status === 'publishing') note.append(el('span', {}, '發布中…'));
+  if (t.status === 'publishing') {
+    note.append(can.publish === 'retry'
+      ? el('span', { class: 'bad' }, '發布中斷了？請先到 IG 確認是否已發出，沒有再按重試。')
+      : el('span', {}, '發布中…'));
+  }
 
-  const editBtn = el('button', { type: 'button', class: 'ghost', onclick: () => openEditor() }, '編輯');
-  const skipBtn = t.status === 'skipped'
-    ? el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { status: 'new' })) }, '還原')
-    : el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { status: 'skipped' })) }, '略過');
+  const editor = () => node.querySelector('.editor textarea');
+  if (can.edit) actions.append(el('button', { type: 'button', class: 'ghost', onclick: () => openEditor() }, '編輯'));
+  if (can.skip === 'skip') actions.append(el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { status: 'skipped' })) }, '略過'));
+  if (can.skip === 'restore') actions.append(el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { status: 'new' })) }, '還原'));
   const pubBtn = el('button', {
-    type: 'button', 'data-act': 'publish', disabled: t.status === 'publishing',
-    onclick: () => publishTell(t, pubBtn, note),
-  }, t.status === 'failed' ? '重試' : t.status === 'publishing' ? '發布中…' : '發布');
-  actions.append(editBtn, skipBtn, pubBtn);
+    type: 'button', 'data-act': 'publish', disabled: can.publish === 'busy',
+    onclick: () => publishTell(t, pubBtn, note, editor()?.value),
+  }, { publish: '發布', retry: '重試', busy: '發布中…' }[can.publish]);
+  actions.append(pubBtn);
 
   function openEditor() {
     if (node.querySelector('.editor')) return;
@@ -159,7 +165,13 @@ function card(t) {
     ta.value = textOf(t);
     let timer;
     ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => paint(ta.value), 300); });
-    const save = el('button', { type: 'button', onclick: () => act(() => updateTell(t.id, { edited_text: ta.value === t.original_text ? null : ta.value })) }, '儲存');
+    const save = el('button', {
+      type: 'button',
+      onclick: () => act(async () => {
+        if (ta.value.trim() === '') throw new Error('內容不能是空的');
+        await updateTell(t.id, { edited_text: ta.value === t.original_text ? null : ta.value });
+      }),
+    }, '儲存');
     const reset = el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { edited_text: null })) }, '還原原文');
     const cancel = el('button', { type: 'button', class: 'ghost', onclick: () => renderQueue() }, '取消');
     node.insertBefore(el('div', { class: 'editor' }, ta, el('div', { class: 'actions' }, save, reset, cancel)), meta);
@@ -169,27 +181,38 @@ function card(t) {
 }
 
 async function act(fn) {
-  try { await fn(); } catch (e) { alertInline(`操作失敗：${e.message}`); }
+  let failure = null;
+  try { await fn(); } catch (e) { failure = e; }
   renderQueue();
+  if (failure) alertInline(`操作失敗：${failure.message}`);
 }
 
 function alertInline(msg) {
   $('statusLine').replaceChildren(el('span', { class: 'bad' }, msg));
 }
 
-// Render → upload PNGs (public bucket, IG fetches them) → ask the publish function to post.
-async function publishTell(t, btn, note) {
+// Render → upload JPEGs (public bucket, IG fetches them) → ask the publish function to post.
+// `editorValue` is the open editor's text: what the preview shows is what gets posted.
+async function publishTell(t, btn, note, editorValue) {
+  const text = textToPublish(t, editorValue);
+  if (text === null) {
+    note.replaceChildren(el('span', { class: 'bad' }, '內容是空的，不能發布'));
+    return;
+  }
   btn.disabled = true;
   btn.textContent = '發布中…';
   note.replaceChildren(el('span', {}, '產生圖片並上傳 IG 中，請勿關閉頁面…'));
   try {
-    const { blobs, tooLong } = await renderImages(textOf(t));
+    if (editorValue !== undefined && text !== textOf(t)) {
+      await updateTell(t.id, { edited_text: text === t.original_text ? null : text });
+    }
+    const { blobs, tooLong } = await renderImages(text);
     if (tooLong) throw new Error('太長，請先編輯縮短');
     const stamp = Date.now(); // fresh paths so IG never gets a cached older image
     const paths = [];
     for (const [i, blob] of blobs.entries()) {
-      const path = `${t.id}/${stamp}-${i + 1}.png`;
-      const { error } = await sb.storage.from('posts').upload(path, blob, { contentType: 'image/png', upsert: true });
+      const path = imagePath(t.id, stamp, i);
+      const { error } = await sb.storage.from('posts').upload(path, blob, { contentType: IMAGE_MIME, upsert: true });
       if (error) throw new Error(`圖片上傳失敗：${error.message}`);
       paths.push(path);
     }
@@ -220,7 +243,11 @@ async function loadSettings() {
     s.className = `state ${set.has(form.dataset.key) ? 'good' : 'bad'}`;
   }
   const exp = state.status?.ig_token_expires_at;
-  $('igExpiry').textContent = exp ? `IG 授權有效到 ${new Date(exp).toLocaleDateString('zh-TW')}（系統每週自動更新）` : 'IG 授權到期日：尚未取得';
+  $('igExpiry').replaceChildren(
+    exp ? `IG 授權有效到 ${new Date(exp).toLocaleDateString('zh-TW')}（系統每週自動更新）` : 'IG 授權到期日：尚未取得（設定後隔天會自動取得）',
+    state.status?.ig_refresh_error ? el('span', { class: 'bad' }, ` · 自動更新失敗：${state.status.ig_refresh_error}`) : '',
+    state.status?.last_fetch_error ? el('span', { class: 'bad' }, ` · Tellonym 抓取錯誤：${state.status.last_fetch_error}`) : '',
+  );
 }
 
 for (const form of document.querySelectorAll('form.secret')) {
