@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutPages, LAYOUT, FONT_STACK } from '../site/render.js';
+import { layoutPages, LAYOUT, FONT_STACK, placeLines } from '../site/render.js';
 
 const seg = new Intl.Segmenter('zh-Hant', { granularity: 'grapheme' });
 // Fake text metrics: ASCII letters/digits/space are 0.6em, everything else 1em.
@@ -74,6 +74,41 @@ test('medium-long text splits into a carousel at the minimum font', () => {
   assertFits(r);
 });
 
-test('one serif family for Chinese and Latin (no Gravitas One)', () => {
-  assert.equal(FONT_STACK, '"Noto Serif TC", serif');
+test('one rounded family for Chinese and Latin (jf 粉圓 / Huninn)', () => {
+  assert.equal(FONT_STACK, '"Huninn", sans-serif');
+});
+
+test('text block is centred on the template white box (x 97–983, y 109–994)', () => {
+  assert.equal(LAYOUT.centerX, 540);
+  assert.equal(LAYOUT.centerY, 551.5);
+});
+
+// Ink-based centring: whatever the glyph shapes, the drawn ink's bounding box is centred.
+const inkBox = (metrics, pos) => ({
+  left: Math.min(...metrics.map((m, i) => pos[i].x - m.left)),
+  right: Math.max(...metrics.map((m, i) => pos[i].x + m.right)),
+  top: Math.min(...metrics.map((m, i) => pos[i].y - m.ascent)),
+  bottom: Math.max(...metrics.map((m, i) => pos[i].y + m.descent)),
+});
+
+test('one line with lopsided ink (trailing 。) is centred by its ink, not its advance box', () => {
+  const metrics = [{ left: 100, right: 160, ascent: 40, descent: 8 }];
+  const pos = placeLines(metrics, 66, 540, 551.5);
+  const b = inkBox(metrics, pos);
+  assert.equal((b.left + b.right) / 2, 540);
+  assert.equal((b.top + b.bottom) / 2, 551.5);
+});
+
+test('several lines: the whole ink block is centred both ways, lines spaced by line height', () => {
+  const metrics = [
+    { left: 200, right: 200, ascent: 40, descent: 6 },
+    { left: 120, right: 140, ascent: 38, descent: 12 },
+    { left: 60, right: 60, ascent: 30, descent: 2 },
+  ];
+  const pos = placeLines(metrics, 66, 540, 551.5);
+  assert.equal(pos[1].y - pos[0].y, 66);
+  assert.equal(pos[2].y - pos[1].y, 66);
+  const b = inkBox(metrics, pos);
+  assert.equal((b.top + b.bottom) / 2, 551.5);
+  for (const [i, m] of metrics.entries()) assert.equal(pos[i].x + (m.right - m.left) / 2, 540);
 });

@@ -1,13 +1,15 @@
 import { IMAGE_MIME, IMAGE_QUALITY } from './logic.js';
 
-// Lays out submission text on the CPSH_1992 template and draws it to PNG.
+// Lays out submission text on the CPSH_1992 template and draws it to JPEG.
 // layoutPages and helpers are pure (tested in Node); loadAssets/drawPage/renderImages need a browser.
 
 export const LAYOUT = {
   size: 1080,
   maxWidth: 640,
-  top: 320,
-  bottom: 800,
+  top: 312,          // text box 480px tall, centred on the white box
+  bottom: 792,
+  centerX: 540,      // centre of the template's white box (x 97–983, y 109–994)
+  centerY: 551.5,
   maxFont: 44,
   minFont: 24,
   step: 2,
@@ -16,8 +18,8 @@ export const LAYOUT = {
   maxPages: 10,
 };
 
-// IG "Poster"-style look: heavy serif. Noto Serif TC (900) for both Chinese and Latin, so they match.
-export const FONT_STACK = '"Noto Serif TC", serif';
+// Rounded look: jf 粉圓 (Google Fonts "Huninn") covers Chinese and Latin, so both match.
+export const FONT_STACK = '"Huninn", sans-serif';
 export const TEMPLATE_URL = new URL('./assets/template.png', import.meta.url).href;
 
 const CLOSING = /^[，。、！？；：」』）)!?,.…]/;
@@ -131,24 +133,38 @@ export function loadAssets(sample = '') {
   });
   return Promise.all([
     assetsPromise,
-    document.fonts.load('48px "Noto Serif TC"', sample || '中A'),
+    document.fonts.load('44px "Huninn"', sample || '中A'),
   ]).then(([assets]) => assets);
 }
 
-/** Draws one page (template + centred text block) onto a 1080×1080 context. */
+/**
+ * Positions lines so the drawn ink (not the font's advance boxes) is centred on (cx, cy).
+ * metrics[i] = {left, right, ascent, descent}: ink extents from the draw point
+ * (canvas actualBoundingBox* with textAlign 'left', textBaseline 'alphabetic').
+ * Returns the draw point {x, y} for each line; baselines are `lh` apart.
+ */
+export function placeLines(metrics, lh, cx, cy) {
+  const inked = metrics.map((m, i) => ({ m, i })).filter(({ m }) => m.ascent + m.descent > 0);
+  const rows = inked.length ? inked : metrics.map((m, i) => ({ m, i }));
+  const top = Math.min(...rows.map(({ m, i }) => i * lh - m.ascent));
+  const bottom = Math.max(...rows.map(({ m, i }) => i * lh + m.descent));
+  const base = cy - (top + bottom) / 2;
+  return metrics.map((m, i) => ({ x: cx - (m.right - m.left) / 2, y: base + i * lh }));
+}
+
+/** Draws one page (template + text whose ink is centred on the white box) onto a 1080×1080 context. */
 export function drawPage(ctx, template, page, opts = LAYOUT) {
   ctx.drawImage(template, 0, 0, opts.size, opts.size);
   ctx.fillStyle = opts.color;
   ctx.font = fontFor(page.fontSize);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const lh = page.fontSize * opts.lineHeight;
-  const blockH = page.lines.length * lh;
-  let y = opts.top + (opts.bottom - opts.top - blockH) / 2 + lh / 2;
-  for (const line of page.lines) {
-    ctx.fillText(line, opts.size / 2, y);
-    y += lh;
-  }
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const metrics = page.lines.map((line) => {
+    const t = ctx.measureText(line);
+    return { left: t.actualBoundingBoxLeft, right: t.actualBoundingBoxRight, ascent: t.actualBoundingBoxAscent, descent: t.actualBoundingBoxDescent };
+  });
+  const pos = placeLines(metrics, page.fontSize * opts.lineHeight, opts.centerX, opts.centerY);
+  page.lines.forEach((line, i) => ctx.fillText(line, pos[i].x, pos[i].y));
 }
 
 function canvasMeasure(ctx) {
