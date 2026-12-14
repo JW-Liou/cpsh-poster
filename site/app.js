@@ -1,0 +1,247 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { renderImages } from './render.js';
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = (id) => document.getElementById(id);
+
+const TABS = [
+  { id: 'queue', label: '待處理', match: (t) => t.status === 'new' || t.status === 'publishing' },
+  { id: 'published', label: '已發布', match: (t) => t.status === 'published' },
+  { id: 'skipped', label: '已略過', match: (t) => t.status === 'skipped' },
+  { id: 'failed', label: '失敗', match: (t) => t.status === 'failed' },
+];
+
+const state = { session: null, tells: [], tab: 'queue', status: null, editing: new Set() };
+const previewCache = new Map(); // text -> Promise<{url, pageCount, tooLong}>
+
+// ---------- helpers ----------
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') node.className = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children) if (c != null) node.append(c); // strings become text nodes (never HTML)
+  return node;
+}
+const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+const textOf = (t) => t.edited_text ?? t.original_text;
+
+function preview(text) {
+  if (!previewCache.has(text)) {
+    previewCache.set(text, renderImages(text).then(({ blobs, tooLong, pageCount }) => ({
+      url: URL.createObjectURL(blobs[0]), pageCount, tooLong,
+    })));
+  }
+  return previewCache.get(text);
+}
+
+// ---------- routing ----------
+function show(view) {
+  for (const v of ['login', 'queue', 'settings']) $(`view-${v}`).hidden = v !== view;
+  $('topnav').hidden = view === 'login';
+  $('settingsLink').hidden = view === 'settings';
+  $('queueLink').hidden = view !== 'settings';
+  $('fetchBtn').hidden = view !== 'queue';
+}
+
+async function route() {
+  if (!state.session) return show('login');
+  const view = location.hash === '#settings' ? 'settings' : 'queue';
+  show(view);
+  if (view === 'settings') await loadSettings();
+  else await loadQueue();
+}
+
+// ---------- data ----------
+async function loadStatus() {
+  const { data } = await sb.from('app_status').select('*').eq('id', 1).maybeSingle();
+  state.status = data;
+}
+
+async function loadQueue() {
+  const [{ data, error }] = await Promise.all([
+    sb.from('tells').select('*').order('received_at', { ascending: false, nullsFirst: false }).limit(500),
+    loadStatus(),
+  ]);
+  if (error) {
+    $('statusLine').replaceChildren(el('span', { class: 'bad' }, `讀取失敗：${error.message}`));
+    return;
+  }
+  state.tells = data;
+  renderQueue();
+}
+
+async function updateTell(id, patch) {
+  const { error } = await sb.from('tells').update(patch).eq('id', id);
+  if (error) throw error;
+  Object.assign(state.tells.find((t) => t.id === id), patch);
+}
+
+// ---------- queue view ----------
+function renderStatusLine() {
+  const s = state.status;
+  const parts = [`上次抓取：${s?.last_fetch_at ? fmtTime(s.last_fetch_at) : '尚未'}`];
+  const line = [parts.join('')];
+  if (s?.last_fetch_error) line.push(' · ', el('span', { class: 'bad' }, `抓取錯誤：${s.last_fetch_error}`));
+  $('statusLine').replaceChildren(...line);
+}
+
+function renderTabs() {
+  $('tabs').replaceChildren(...TABS.map((tab) => {
+    const n = state.tells.filter(tab.match).length;
+    return el('button', {
+      type: 'button', role: 'tab', 'aria-selected': String(tab.id === state.tab),
+      onclick: () => { state.tab = tab.id; renderQueue(); },
+    }, `${tab.label} ${n}`);
+  }));
+}
+
+function renderQueue() {
+  renderStatusLine();
+  renderTabs();
+  const tab = TABS.find((t) => t.id === state.tab);
+  const list = state.tells.filter(tab.match);
+  $('empty').hidden = list.length > 0;
+  $('grid').replaceChildren(...list.map(card));
+}
+
+function card(t) {
+  const img = el('img', { alt: '貼文預覽', loading: 'lazy' });
+  const badge = el('span', { class: 'pages', hidden: true });
+  const thumb = el('div', { class: 'thumb' }, img, badge);
+  const meta = el('div', { class: 'meta' },
+    el('span', {}, fmtTime(t.received_at)),
+    t.edited_text != null ? el('span', {}, '已編輯') : null);
+  const note = el('div', { class: 'note' });
+  const actions = el('div', { class: 'actions' });
+  const node = el('article', { class: 'card' }, thumb, meta, note, actions);
+
+  const paint = (text) => preview(text).then(({ url, pageCount, tooLong }) => {
+    img.src = url;
+    badge.hidden = pageCount < 2;
+    badge.textContent = `1/${pageCount}`;
+    node.dataset.tooLong = tooLong ? '1' : '';
+    const pub = actions.querySelector('[data-act="publish"]');
+    if (pub && t.status !== 'publishing') {
+      pub.disabled = tooLong;
+      pub.textContent = tooLong ? '太長，請編輯' : '發布';
+    }
+  });
+  paint(textOf(t));
+
+  if (t.status === 'published') {
+    note.append(el('span', { class: 'good' }, `已發布 ✓ ${fmtTime(t.published_at)} `));
+    if (t.ig_permalink) note.append(el('a', { href: t.ig_permalink, target: '_blank', rel: 'noopener' }, '在 IG 查看'));
+    return node;
+  }
+  if (t.status === 'failed') {
+    note.append(el('span', { class: 'bad' }, `失敗：${t.error ?? '未知原因'}`), el('br'),
+      el('span', { class: 'hint' }, '請先到 IG 確認是否已發出，再按重試。'));
+  }
+  if (t.status === 'publishing') note.append(el('span', {}, '發布中…'));
+
+  const editBtn = el('button', { type: 'button', class: 'ghost', onclick: () => openEditor() }, '編輯');
+  const skipBtn = t.status === 'skipped'
+    ? el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { status: 'new' })) }, '還原')
+    : el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { status: 'skipped' })) }, '略過');
+  const pubBtn = el('button', {
+    type: 'button', 'data-act': 'publish', disabled: t.status === 'publishing',
+    onclick: () => publishTell(t, pubBtn, note),
+  }, t.status === 'failed' ? '重試' : t.status === 'publishing' ? '發布中…' : '發布');
+  actions.append(editBtn, skipBtn, pubBtn);
+
+  function openEditor() {
+    if (node.querySelector('.editor')) return;
+    const ta = el('textarea', { 'aria-label': '投稿文字' });
+    ta.value = textOf(t);
+    let timer;
+    ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => paint(ta.value), 300); });
+    const save = el('button', { type: 'button', onclick: () => act(() => updateTell(t.id, { edited_text: ta.value === t.original_text ? null : ta.value })) }, '儲存');
+    const reset = el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { edited_text: null })) }, '還原原文');
+    const cancel = el('button', { type: 'button', class: 'ghost', onclick: () => renderQueue() }, '取消');
+    node.insertBefore(el('div', { class: 'editor' }, ta, el('div', { class: 'actions' }, save, reset, cancel)), meta);
+    ta.focus();
+  }
+  return node;
+}
+
+async function act(fn) {
+  try { await fn(); } catch (e) { alertInline(`操作失敗：${e.message}`); }
+  renderQueue();
+}
+
+function alertInline(msg) {
+  $('statusLine').replaceChildren(el('span', { class: 'bad' }, msg));
+}
+
+// Completed in Task 6.
+async function publishTell(t, btn, note) {
+  note.replaceChildren(el('span', { class: 'bad' }, '發布功能尚未完成'));
+}
+
+// ---------- settings ----------
+async function loadSettings() {
+  const [{ data: keys }] = await Promise.all([sb.rpc('secret_keys_set'), loadStatus()]);
+  const set = new Set(keys ?? []);
+  for (const form of document.querySelectorAll('form.secret')) {
+    const s = form.querySelector('.state');
+    s.textContent = set.has(form.dataset.key) ? '已設定 ✓' : '未設定';
+    s.className = `state ${set.has(form.dataset.key) ? 'good' : 'bad'}`;
+  }
+  const exp = state.status?.ig_token_expires_at;
+  $('igExpiry').textContent = exp ? `IG 授權有效到 ${new Date(exp).toLocaleDateString('zh-TW')}（系統每週自動更新）` : 'IG 授權到期日：尚未取得';
+}
+
+for (const form of document.querySelectorAll('form.secret')) {
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = form.querySelector('input');
+    const value = input.value.trim().replace(/^Bearer\s+/i, '');
+    if (!value) return;
+    const { error } = await sb.rpc('set_secret', { p_key: form.dataset.key, p_value: value });
+    input.value = '';
+    $('settingsMsg').textContent = error ? `儲存失敗：${error.message}` : '已儲存';
+    $('settingsMsg').className = `msg ${error ? 'bad' : 'good'}`;
+    await loadSettings();
+  });
+}
+
+// ---------- top bar ----------
+$('fetchBtn').addEventListener('click', async () => {
+  const btn = $('fetchBtn');
+  btn.disabled = true;
+  btn.textContent = '抓取中…';
+  const { data, error } = await sb.functions.invoke('fetch-tells', { method: 'POST' });
+  btn.disabled = false;
+  btn.textContent = '抓新投稿';
+  await loadQueue();
+  if (error) alertInline(`抓取失敗：${error.message}`);
+  else if (data?.skipped === 'throttled') alertInline('一分鐘內剛抓過，稍後再試');
+});
+
+$('logoutBtn').addEventListener('click', () => sb.auth.signOut());
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('loginMsg').textContent = '';
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+  if (error) {
+    $('loginMsg').textContent = '登入失敗：帳號或密碼錯誤';
+    $('loginMsg').className = 'msg bad';
+  }
+});
+
+// ---------- boot ----------
+sb.auth.onAuthStateChange((_event, session) => {
+  const changed = !!state.session !== !!session;
+  state.session = session;
+  if (changed) route();
+});
+window.addEventListener('hashchange', route);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.session && location.hash !== '#settings') loadQueue(); });
+const { data: { session } } = await sb.auth.getSession();
+state.session = session;
+route();
