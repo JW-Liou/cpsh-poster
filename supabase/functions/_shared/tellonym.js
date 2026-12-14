@@ -1,7 +1,7 @@
-// Reads the logged-in user's Tellonym inbox through the private web API.
+// Reads the logged-in user's Tellonym inbox through the same private endpoint the web app uses.
 // Plain JS so both Deno (edge functions) and Node (tests) can import it.
 
-export const TELLONYM_API = 'https://api.tellonym.me';
+export const TELLONYM_INBOX = 'https://tellonym.me/api/tells/inbox/web';
 
 export class TellonymError extends Error {
   /** @param {'auth'|'blocked'|'format'|'network'} kind */
@@ -18,12 +18,14 @@ export class TellonymError extends Error {
  * @returns {ParsedTell[]}
  */
 export function parseTells(json) {
-  const list = Array.isArray(json?.tells) ? json.tells
+  const list = Array.isArray(json?.entities) ? json.entities
+    : Array.isArray(json?.tells) ? json.tells
     : Array.isArray(json?.data?.tells) ? json.data.tells
     : null;
   if (!list) throw new TellonymError('format', 'response has no tells list');
   return list
     .filter((t) => t && t.id != null && typeof t.tell === 'string' && t.tell.trim() !== '')
+    .filter((t) => !t.isWelcomeTell && !t.isFromTellonym)
     .map((t) => ({
       tellonymId: String(t.id),
       text: t.tell,
@@ -40,7 +42,7 @@ export function parseTells(json) {
 export async function fetchInbox(fetchFn, token, limit = 50) {
   let res;
   try {
-    res = await fetchFn(`${TELLONYM_API}/tells?limit=${limit}`, {
+    res = await fetchFn(`${TELLONYM_INBOX}?limit=${limit}`, {
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
     });
   } catch (e) {

@@ -20,6 +20,16 @@ test('parseTells reads top-level tells', () => {
   assert.deepEqual(parseTells({ tells: [item] }), parsed);
 });
 
+test('parseTells reads the web inbox entities list', () => {
+  assert.deepEqual(parseTells({ entities: [item], adExpId: 'x' }), parsed);
+});
+
+test('parseTells skips Tellonym welcome/system tells', () => {
+  const welcome = { id: 9, tell: 'Welcome!', isWelcomeTell: true };
+  const system = { id: 8, tell: 'Hi from Tellonym', isFromTellonym: true };
+  assert.deepEqual(parseTells({ entities: [welcome, system, item] }), parsed);
+});
+
 test('parseTells reads data.tells', () => {
   assert.deepEqual(parseTells({ data: { tells: [item] } }), parsed);
 });
@@ -53,6 +63,6 @@ test('fetchInbox calls the tells endpoint with bearer token', async () => {
   const f = fakeFetch(200, { tells: [item] });
   const result = await fetchInbox(f, 't');
   assert.deepEqual(result, parsed);
-  assert.equal(f.calls[0].url, 'https://api.tellonym.me/tells?limit=50');
+  assert.equal(f.calls[0].url, 'https://tellonym.me/api/tells/inbox/web?limit=50');
   assert.equal(f.calls[0].init.headers.authorization, 'Bearer t');
 });
