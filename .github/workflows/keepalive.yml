@@ -1,0 +1,14 @@
+name: Keep Supabase awake
+# Backup for the free-tier pause: one real API request per day from outside Supabase.
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call fetch-tells (public, self-throttled)
+        run: |
+          curl -fsS -X POST "https://rcjeriecevsswajjpqrw.supabase.co/functions/v1/fetch-tells" \
+            -H "apikey: sb_publishable_7r6a_KzQoF9faIMuCnt7xg_V4OufkvG"
