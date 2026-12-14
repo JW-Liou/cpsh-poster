@@ -14,10 +14,10 @@ const assertFits = (r) => {
   }
 };
 
-test('short text uses the largest font on one line', () => {
+test('a short one-liner is drawn bigger, like the existing posts (70px)', () => {
   const r = layoutPages('Hiu 三小啦', measure);
   assert.equal(r.pages.length, 1);
-  assert.equal(r.pages[0].fontSize, 56);
+  assert.equal(r.pages[0].fontSize, 70);
   assert.deepEqual(r.pages[0].lines, ['Hiu 三小啦']);
   assert.equal(r.tooLong, false);
 });
@@ -119,4 +119,15 @@ test('several lines: the whole ink block is centred both ways, lines spaced by l
   const b = inkBox(metrics, pos);
   assert.equal((b.top + b.bottom) / 2, 551.5);
   for (const [i, m] of metrics.entries()) assert.equal(pos[i].x + (m.right - m.left) / 2, 540);
+});
+
+test('a one-liner too wide for 70px shrinks only as far as it still fits on one line', () => {
+  const r = layoutPages('我'.repeat(10), measure); // 10em: 70→640/10 = 64px fits one line
+  assert.equal(r.pages[0].fontSize, 64);
+  assert.deepEqual(r.pages[0].lines, ['我'.repeat(10)]);
+});
+
+test('text that needs more than one line uses the normal size (max 56px)', () => {
+  assert.equal(layoutPages('我'.repeat(16), measure).pages[0].fontSize, 56);
+  assert.equal(layoutPages('我謹代表陽交附中，\n向竹北高中開戰', measure).pages[0].fontSize, 56);
 });

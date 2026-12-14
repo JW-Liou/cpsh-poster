@@ -11,6 +11,7 @@ export const LAYOUT = {
   centerX: 540,      // centre of the template's white box (x 97–983, y 109–994)
   centerY: 551.5,
   maxFont: 56,       // measured from the account's existing posts
+  oneLineMaxFont: 70, // short one-liners are bigger in those posts (measured)
   minFont: 24,
   step: 2,
   lineHeight: 1.2,
@@ -92,6 +93,14 @@ export function layoutPages(text, measure, opts = LAYOUT) {
   const boxH = opts.bottom - opts.top;
   const wrapAll = (f) =>
     paragraphs.map((p) => (p.trim() === '' ? [''] : wrapParagraph(p, opts.maxWidth, (s) => measure(s, f))));
+
+  // A short one-liner gets the bigger size, shrinking only while it still fits on one line.
+  const single = paragraphs.length === 1 ? paragraphs[0].trim() : null;
+  if (single) {
+    for (let f = opts.oneLineMaxFont; f > opts.maxFont; f -= opts.step) {
+      if (measure(single, f) <= opts.maxWidth) return { pages: [{ fontSize: f, lines: [single] }], tooLong: false };
+    }
+  }
 
   for (let f = opts.maxFont; f >= opts.minFont; f -= opts.step) {
     const lines = wrapAll(f).flat();
