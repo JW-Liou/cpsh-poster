@@ -177,9 +177,37 @@ function alertInline(msg) {
   $('statusLine').replaceChildren(el('span', { class: 'bad' }, msg));
 }
 
-// Completed in Task 6.
+// Render → upload PNGs (public bucket, IG fetches them) → ask the publish function to post.
 async function publishTell(t, btn, note) {
-  note.replaceChildren(el('span', { class: 'bad' }, '發布功能尚未完成'));
+  btn.disabled = true;
+  btn.textContent = '發布中…';
+  note.replaceChildren(el('span', {}, '產生圖片並上傳 IG 中，請勿關閉頁面…'));
+  try {
+    const { blobs, tooLong } = await renderImages(textOf(t));
+    if (tooLong) throw new Error('太長，請先編輯縮短');
+    const stamp = Date.now(); // fresh paths so IG never gets a cached older image
+    const paths = [];
+    for (const [i, blob] of blobs.entries()) {
+      const path = `${t.id}/${stamp}-${i + 1}.png`;
+      const { error } = await sb.storage.from('posts').upload(path, blob, { contentType: 'image/png', upsert: true });
+      if (error) throw new Error(`圖片上傳失敗：${error.message}`);
+      paths.push(path);
+    }
+    const { data, error } = await sb.functions.invoke('publish', { body: { tellId: t.id, imagePaths: paths } });
+    if (error) {
+      const status = error.context?.status;
+      const detail = await error.context?.json?.().catch(() => null);
+      if (status === 409) throw new Error('這則已經在發布中或已經發布過了');
+      throw new Error(detail?.message ?? error.message);
+    }
+    state.tab = 'published';
+    await loadQueue();
+    $('statusLine').replaceChildren(el('span', { class: 'good' }, '已發布 ✓ '),
+      data?.permalink ? el('a', { href: data.permalink, target: '_blank', rel: 'noopener' }, '在 IG 查看') : '');
+  } catch (e) {
+    await loadQueue(); // a server-side failure moves the card to 失敗 with its reason
+    alertInline(`發布失敗：${e.message}`);
+  }
 }
 
 // ---------- settings ----------

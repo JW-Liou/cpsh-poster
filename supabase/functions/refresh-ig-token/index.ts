@@ -1,0 +1,27 @@
+import { refreshIgToken } from '../_shared/ig.js';
+import { CORS, getSecret, getStatus, json, serviceClient, setSecretValue, setStatus } from '../_shared/db.ts';
+
+const DAY = 86_400_000;
+
+// Safe to call any time: it only refreshes when the token is >24h old and expires within 30 days (or expiry unknown).
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  const db = serviceClient();
+  const token = await getSecret(db, 'ig_access_token');
+  if (!token) return json({ skipped: 'no_token' });
+
+  const s = await getStatus(db);
+  const refreshedAt = s.ig_token_refreshed_at ? Date.parse(s.ig_token_refreshed_at) : 0;
+  const expiresAt = s.ig_token_expires_at ? Date.parse(s.ig_token_expires_at) : null;
+  if (Date.now() - refreshedAt < DAY) return json({ skipped: 'too_recent' });
+  if (expiresAt !== null && expiresAt - Date.now() > 30 * DAY) return json({ skipped: 'not_due' });
+
+  try {
+    const { accessToken, expiresAt: next } = await refreshIgToken(fetch, token);
+    await setSecretValue(db, 'ig_access_token', accessToken);
+    await setStatus(db, { ig_token_expires_at: next.toISOString(), ig_token_refreshed_at: new Date().toISOString() });
+    return json({ ok: true, expiresAt: next.toISOString() });
+  } catch (e) {
+    return json({ error: 'refresh_failed', message: (e as Error).message }, 502);
+  }
+});
