@@ -1,4 +1,5 @@
 import { publishImages } from '../_shared/ig.js';
+import { publishViaMake } from '../_shared/make.js';
 import { CORS, getSecret, json, serviceClient, SUPABASE_URL } from '../_shared/db.ts';
 
 Deno.serve(async (req) => {
@@ -34,11 +35,20 @@ Deno.serve(async (req) => {
 
   // From here on, every path must leave the row 'published' or 'failed' — never stuck in 'publishing'.
   try {
-    const [igUserId, token] = await Promise.all([getSecret(db, 'ig_user_id'), getSecret(db, 'ig_access_token')]);
-    if (!igUserId || !token) return await fail('尚未設定 IG 使用者 ID 或 access token', 400);
-
     const imageUrls = (paths as string[]).map((p) => `${SUPABASE_URL}/storage/v1/object/public/posts/${p}`);
-    const { mediaId, permalink } = await publishImages({ fetchFn: fetch, igUserId, token, imageUrls });
+    // Make.com scenario if configured; otherwise the Instagram API directly.
+    const [webhookUrl, igUserId, token] = await Promise.all([
+      getSecret(db, 'make_webhook_url'), getSecret(db, 'ig_user_id'), getSecret(db, 'ig_access_token'),
+    ]);
+    let result: { mediaId: string; permalink: string | null };
+    if (webhookUrl) {
+      result = await publishViaMake({ fetchFn: fetch, webhookUrl, tellId, imageUrls });
+    } else if (igUserId && token) {
+      result = await publishImages({ fetchFn: fetch, igUserId, token, imageUrls });
+    } else {
+      return await fail('尚未設定發文方式：請在設定頁貼上 Make Webhook 網址（或 IG token 與使用者 ID）', 400);
+    }
+    const { mediaId, permalink } = result;
     const done = {
       status: 'published',
       ig_media_id: mediaId,

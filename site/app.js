@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { renderImages } from './render.js';
-import { IMAGE_MIME, imagePath, textToPublish, cardActions } from './logic.js';
+import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl } from './logic.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
@@ -243,8 +243,9 @@ async function loadSettings() {
     s.className = `state ${set.has(form.dataset.key) ? 'good' : 'bad'}`;
   }
   const exp = state.status?.ig_token_expires_at;
+  const viaMake = set.has('make_webhook_url');
   $('igExpiry').replaceChildren(
-    exp ? `IG 授權有效到 ${new Date(exp).toLocaleDateString('zh-TW')}（系統每週自動更新）` : 'IG 授權到期日：尚未取得（設定後隔天會自動取得）',
+    viaMake ? '目前透過 Make.com 發文' : exp ? `IG 授權有效到 ${new Date(exp).toLocaleDateString('zh-TW')}（系統每週自動更新）` : 'IG 授權到期日：尚未取得（設定後隔天會自動取得）',
     state.status?.ig_refresh_error ? el('span', { class: 'bad' }, ` · 自動更新失敗：${state.status.ig_refresh_error}`) : '',
     state.status?.last_fetch_error ? el('span', { class: 'bad' }, ` · Tellonym 抓取錯誤：${state.status.last_fetch_error}`) : '',
   );
@@ -256,6 +257,11 @@ for (const form of document.querySelectorAll('form.secret')) {
     const input = form.querySelector('input');
     const value = input.value.trim().replace(/^Bearer\s+/i, '');
     if (!value) return;
+    if (form.dataset.key === 'make_webhook_url' && !isMakeWebhookUrl(value)) {
+      $('settingsMsg').textContent = '這不像 Make 的 Webhook 網址（應該是 https://hook.….make.com/… 開頭），沒有儲存';
+      $('settingsMsg').className = 'msg bad';
+      return;
+    }
     const { error } = await sb.rpc('set_secret', { p_key: form.dataset.key, p_value: value });
     input.value = '';
     $('settingsMsg').textContent = error ? `儲存失敗：${error.message}` : '已儲存';

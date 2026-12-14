@@ -48,6 +48,13 @@
           <input type="password" autocomplete="off" placeholder="Bearer 後面那串" required></label>
         <button type="submit">儲存</button>
       </form>
+      <h3>發文方式</h3>
+      <p class="hint">有設定 Make Webhook 網址，就透過 Make.com 發文；沒有的話，才用下面的 IG token 直接發文（兩種擇一即可）。</p>
+      <form class="secret" data-key="make_webhook_url">
+        <label>Make Webhook 網址 <span class="state"></span>
+          <input type="password" autocomplete="off" placeholder="https://hook.….make.com/…" required></label>
+        <button type="submit">儲存</button>
+      </form>
       <form class="secret" data-key="ig_access_token">
         <label>IG access token <span class="state"></span>
           <input type="password" autocomplete="off" required></label>

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IMAGE_MIME, imagePath, textToPublish, isStalePublishing, cardActions } from '../site/logic.js';
+import { IMAGE_MIME, imagePath, textToPublish, isStalePublishing, cardActions, isMakeWebhookUrl } from '../site/logic.js';
 
 const T0 = Date.parse('2026-12-14T12:00:00Z');
 const tell = (over = {}) => ({ id: 7, status: 'new', original_text: '原文', edited_text: null, updated_at: '2026-12-14T12:00:00Z', ...over });
@@ -40,4 +40,13 @@ test('normal cards', () => {
   assert.deepEqual(cardActions(tell({ status: 'skipped' }), T0), { edit: true, skip: 'restore', publish: 'publish' });
   assert.deepEqual(cardActions(tell({ status: 'failed' }), T0), { edit: true, skip: 'skip', publish: 'retry' });
   assert.deepEqual(cardActions(tell({ status: 'published' }), T0), { edit: false, skip: null, publish: null });
+});
+
+test('Make webhook URL check: accepts hook.<zone>.make.com URLs only', () => {
+  assert.equal(isMakeWebhookUrl('https://hook.eu2.make.com/abc123xyz'), true);
+  assert.equal(isMakeWebhookUrl('https://hook.us1.make.com/abc123xyz'), true);
+  assert.equal(isMakeWebhookUrl('http://hook.eu2.make.com/abc'), false);
+  assert.equal(isMakeWebhookUrl('https://evil.example.com/hook.eu2.make.com/abc'), false);
+  assert.equal(isMakeWebhookUrl('https://www.make.com/en/scenarios'), false);
+  assert.equal(isMakeWebhookUrl('abc'), false);
 });

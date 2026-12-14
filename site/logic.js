@@ -33,3 +33,13 @@ export function cardActions(tell, now = Date.now()) {
     default: return { edit: true, skip: 'skip', publish: 'publish' };
   }
 }
+
+/** True for a Make.com custom-webhook URL (https://hook.<zone>.make.com/…). */
+export function isMakeWebhookUrl(s) {
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' && /^hook\.[a-z0-9-]+\.make\.com$/i.test(u.hostname) && u.pathname.length > 1;
+  } catch {
+    return false;
+  }
+}

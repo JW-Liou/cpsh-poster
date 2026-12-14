@@ -173,3 +173,14 @@ pg_cron：每 10 分鐘觸發 fetch-tells；每週觸發 refresh-ig-token
 
 1. **前端網頁放在 GitHub Pages**（使用者已有 GitHub 帳號）。建置者用這台電腦的 git 推送；第一次推送時 GitHub 登入由使用者自己完成。防暫停的備援用 GitHub Actions 排程。
 2. **第一次抓取時，收件匣裡已有的舊投稿**（建置者提議，隨整份文件一併確認）：全部匯入為「已略過」，只有設定完成後進來的投稿才出現在「待處理」；需要的舊投稿可以從「已略過」還原。這樣 fetch-tells 平常只要抓到「已經看過的那則」就停。
+
+
+## 10. 補充：改由 Make.com 代發（2026-12-14）
+
+Facebook 因「不常用的裝置」擋下使用者的 Meta 開發者註冊（電腦、Edge 皆然，改填 Gmail 也被拒）。使用者選擇改由 Make.com 代發，不需開發者帳號。
+
+- **Make 情境**：Custom webhook → Router（count = 1：Instagram for Business「Create a Photo Post」；count > 1：「Create a Carousel Post」）→ Webhook response，回傳 JSON `{"ok": true, "mediaId": "…", "permalink": "…"}`（permalink 可省略）。
+- **我們送出的資料**：`POST` JSON `{tellId, imageUrls, count}`，圖片網址同原本的公開 JPEG。
+- **前提**（Make 的限制）：IG 必須是「商業」帳號（不支援創作者帳號），並連結 Facebook 粉絲專頁；粉專若需要「粉絲專頁發佈授權（PPA）」要先完成。
+- **設定**：設定頁新增「Make Webhook 網址」（`make_webhook_url`），視同憑證：使用者自己貼、只顯示「已設定 ✓」、錯誤訊息中會遮蔽。只接受 `https://hook.<區域>.make.com/…`。有設定就走 Make；沒有才用 IG token 直連（保留原路線，日後可切回）。
+- **不確定結果**：Make 回 `Accepted`、沒有 `mediaId`、或 120 秒逾時，一律記為「失敗：可能已經發出，請先到 IG 確認，沒有再按重試」，避免重複發文。Make 回應等待上限官方未公開（第三方說法 10～300 秒不等），實際上限設定時確認。
