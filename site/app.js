@@ -175,11 +175,11 @@ function card(t) {
     ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(repaint, 300); });
     const setSize = (size) => { draftSize = size; repaint(); };
     const sizeRow = el('div', { class: 'size-row' },
-      el('span', {}, '字體大小'),
-      el('button', { type: 'button', class: 'ghost', 'aria-label': '字變小', onclick: () => setSize(nextFontSize(draftSize, shown.usedFontSize, -1)) }, 'A−'),
-      el('span', { class: 'size-label' }, sizeText(draftSize, shown.usedFontSize, shown.shrunk)),
-      el('button', { type: 'button', class: 'ghost', 'aria-label': '字變大', onclick: () => setSize(nextFontSize(draftSize, shown.usedFontSize, +1)) }, 'A+'),
-      el('button', { type: 'button', class: 'ghost', onclick: () => setSize(null) }, '自動'));
+      el('div', {}, '字體大小：', el('span', { class: 'size-label' }, sizeText(draftSize, shown.usedFontSize, shown.shrunk))),
+      el('div', { class: 'size-btns' },
+        el('button', { type: 'button', class: 'ghost', 'aria-label': '字變小', onclick: () => setSize(nextFontSize(draftSize, shown.usedFontSize, -1)) }, 'A−'),
+        el('button', { type: 'button', class: 'ghost', 'aria-label': '字變大', onclick: () => setSize(nextFontSize(draftSize, shown.usedFontSize, +1)) }, 'A+'),
+        el('button', { type: 'button', class: 'ghost', onclick: () => setSize(null) }, '自動')));
     const hint = el('p', { class: 'hint' }, '按 Enter 換行；按兩次 Enter 會空一行。沒有手動換行的地方，會自動在標點或詞語之間換行。');
     const save = el('button', {
       type: 'button',

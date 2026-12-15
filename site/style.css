@@ -45,6 +45,7 @@ label { display: grid; gap: 4px; margin: 0 0 12px; }
 .state { font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
-.size-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
-.size-row button { min-width: 44px; min-height: 44px; }
-.size-label { min-width: 7em; text-align: center; font-variant-numeric: tabular-nums; }
+.size-row { margin: 8px 0; }
+.size-btns { display: flex; gap: 8px; margin-top: 6px; }
+.size-btns button { flex: 1; min-width: 44px; padding: 0 8px; }
+.size-label { font-weight: 700; font-variant-numeric: tabular-nums; }
