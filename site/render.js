@@ -12,6 +12,7 @@ export const LAYOUT = {
   centerY: 551.5,
   maxFont: 56,       // measured from the account's existing posts
   oneLineMaxFont: 70, // short one-liners are bigger in those posts (measured)
+  minPageFont: 44,  // below this a single page gets hard to read on a phone: use more pages
   minFont: 24,
   step: 2,
   lineHeight: 1.2,
@@ -44,8 +45,11 @@ const CLOSING = /^[，。、！？；：」』）)\]】》〉”’!?,.…~～]/
 const OPENING = /^[「『（(\[【《〈“‘]+$/;
 // Single-character particles belong to the word before: a line never starts with 的 / 了 / 嗎 ….
 const PARTICLE = /^[的了嗎呢吧啊啦喔囉耶]$/;
+// Masking characters in names (張○敏) join the characters on both sides.
+const MASK = /^[○●◯〇◎□■＊*×✕Ｘ]+$/u;
 // A clause ends after pause punctuation (optionally followed by closing quotes) or a space.
 const CLAUSE_END = /(?:[，。、！？；：,.!?;:…~～][」』）)\]】》〉”’]*|\s)\s*$/u;
+const SENTENCE_END = /[，。、！？；：,.!?;:…~～][」』）)\]】》〉”’]*\s*$/u;
 const graphemeSeg = new Intl.Segmenter('zh-Hant', { granularity: 'grapheme' });
 const wordSeg = new Intl.Segmenter('zh-Hant', { granularity: 'word' });
 const graphemes = (s) => Array.from(graphemeSeg.segment(s), (x) => x.segment);
@@ -57,19 +61,32 @@ const graphemes = (s) => Array.from(graphemeSeg.segment(s), (x) => x.segment);
 export function wordUnits(text) {
   const units = [];
   let open = '';
+  let glueNext = false;
   for (const { segment } of wordSeg.segment(text)) {
     const last = units.length - 1;
-    if (!open && last >= 0 && (/^\s+$/.test(segment) || CLOSING.test(segment) || (PARTICLE.test(segment) && !/\s$/.test(units[last])))) {
+    const mask = MASK.test(segment);
+    if (!open && last >= 0 && (glueNext || mask || /^\s+$/.test(segment) || CLOSING.test(segment) || (PARTICLE.test(segment) && !/\s$/.test(units[last])))) {
       units[last] += segment;
+      glueNext = mask;
     } else if (OPENING.test(segment)) {
       open += segment;
     } else {
       units.push(open + segment);
       open = '';
+      glueNext = mask;
     }
   }
   if (open) units.push(open);
   return units;
+}
+
+const CJK = /^\p{Script=Han}$/u;
+/** True when the last character before a break and the first after it make one word (出|現在). */
+function splitsWord(before, after) {
+  const a = Array.from(before.trimEnd()).pop() ?? '';
+  const b = Array.from(after)[0] ?? '';
+  if (!CJK.test(a) || !CJK.test(b)) return false;
+  return Array.from(wordSeg.segment(a + b)).length === 1;
 }
 
 function clausesOf(units) {
@@ -146,9 +163,13 @@ function wrapClauseNaturally(units, w, measure) {
     const wd = width(i, j);
     if (wd > w) return Infinity;
     // The clause's last line may be short: the next clause can fill it up.
-    let c = ((w - wd) / w) ** 2 * (j === n ? 0.25 : 1);
+    let c = ((w - wd) / w) ** 2 * (j === n ? 0.5 : 1);
     if (j < n && CLINGS.test(units[j - 1])) c += 0.3;
     if (j < n && JOINERS.has(units[j].trim())) c -= 0.2;
+    // The dictionary sometimes splits a word (出現在 → 出|現在): don't break inside it.
+    if (j < n && splitsWord(units[j - 1], units[j])) c += 0.4;
+    // A lone character starting a line was usually cut from the word before (41秒|內).
+    if (j < n && CJK.test(units[j].trim()) && !JOINERS.has(units[j].trim())) c += 0.15;
     return c;
   };
   // best[k][i]: cheapest way to put units[0..i) on k lines; from[k][i]: where line k starts.
@@ -185,7 +206,7 @@ function wrapClauseNaturally(units, w, measure) {
  * @returns {string[]}
  */
 export function wrapParagraph(text, maxWidth, measure) {
-  const stub = maxWidth * 0.25; // a line part shorter than this (~3 characters) isn't left alone
+  const stub = maxWidth * 0.15; // a line part shorter than this (~2 characters) isn't left alone
   const fits = (s) => measure(s.trimEnd()) <= maxWidth;
   const lines = [];
   let cur = '';
@@ -204,7 +225,7 @@ export function wrapParagraph(text, maxWidth, measure) {
       continue;
     }
     // Too long for one line (or continuing a short stub): split between words.
-    const parts = cur === '' ? wrapClauseNaturally(clause, maxWidth, measure) : wrapWords([cur, ...clause], maxWidth, measure);
+    const parts = wrapClauseNaturally(cur === '' ? clause : [cur, ...clause], maxWidth, measure);
     lines.push(...parts.slice(0, -1));
     cur = parts[parts.length - 1];
   }
@@ -222,54 +243,93 @@ export function layoutPages(text, measure, opts = LAYOUT, { fontSize = null } = 
   const boxH = opts.bottom - opts.top;
   const wrapAll = (f) =>
     paragraphs.map((p) => (p.trim() === '' ? [''] : wrapParagraph(p, opts.maxWidth, (s) => measure(s, f))));
+  const perPageAt = (f) => Math.max(1, Math.floor(boxH / (f * opts.lineHeight)));
+  const onePage = (f) => {
+    const lines = wrapAll(f).flat();
+    return lines.length <= perPageAt(f) ? [{ fontSize: f, lines }] : null;
+  };
+  const result = (pages) => ({
+    pages, tooLong: false, shrunk: Boolean(fontSize) && pages[0].fontSize !== fontSize,
+  });
+  const fitsCarousel = (f) => {
+    const pages = paginate(wrapAll(f), perPageAt(f), f);
+    return pages.length <= opts.maxPages ? pages : null;
+  };
 
-  // A size chosen in the editor is used as is, shrinking only if the text wouldn't fit the box.
   if (fontSize) {
+    // A size chosen in the editor is kept: one page if it fits, else more pages at that size,
+    // shrinking only if even 10 pages aren't enough.
+    const single = onePage(fontSize);
+    if (single) return result(single);
     for (let f = fontSize; f >= opts.minFont; f -= opts.step) {
-      const lines = wrapAll(f).flat();
-      if (lines.length * f * opts.lineHeight <= boxH) {
-        return { pages: [{ fontSize: f, lines }], tooLong: false, shrunk: f !== fontSize };
-      }
+      const pages = fitsCarousel(f);
+      if (pages) return result(pages);
     }
   } else {
     // A short one-liner gets the bigger size, shrinking only while it still fits on one line.
     const single = paragraphs.length === 1 ? paragraphs[0].trim() : null;
     if (single) {
       for (let f = opts.oneLineMaxFont; f > opts.maxFont; f -= opts.step) {
-        if (measure(single, f) <= opts.maxWidth) return { pages: [{ fontSize: f, lines: [single] }], tooLong: false, shrunk: false };
+        if (measure(single, f) <= opts.maxWidth) return result([{ fontSize: f, lines: [single] }]);
       }
     }
+    // One page, shrinking down to a size still readable on a phone…
+    for (let f = opts.maxFont; f >= opts.minPageFont; f -= opts.step) {
+      const page = onePage(f);
+      if (page) return result(page);
+    }
+    // …past that, several pages at the normal size (smaller only if 10 pages aren't enough).
     for (let f = opts.maxFont; f >= opts.minFont; f -= opts.step) {
-      const lines = wrapAll(f).flat();
-      if (lines.length * f * opts.lineHeight <= boxH) {
-        return { pages: [{ fontSize: f, lines }], tooLong: false, shrunk: false };
-      }
+      const pages = fitsCarousel(f);
+      if (pages) return result(pages);
     }
   }
-
-  // Carousel at the minimum size, breaking at paragraph boundaries where possible.
   const f = opts.minFont;
-  const perPage = Math.max(1, Math.floor(boxH / (f * opts.lineHeight)));
-  const pages = [];
-  let page = [];
-  const flush = () => {
-    while (page.length && page[page.length - 1] === '') page.pop();
-    if (page.length) pages.push({ fontSize: f, lines: page });
-    page = [];
-  };
-  for (const para of wrapAll(f)) {
-    if (page.length && page.length + para.length > perPage) flush();
-    for (const line of para) {
-      if (page.length === 0 && line === '') continue;
-      page.push(line);
-      if (page.length === perPage) flush();
-    }
-  }
-  flush();
-  const tooLong = pages.length > opts.maxPages;
-  return { pages: pages.slice(0, opts.maxPages), tooLong, shrunk: Boolean(fontSize) && fontSize !== f };
+  const pages = paginate(wrapAll(f), perPageAt(f), f);
+  return { pages: pages.slice(0, opts.maxPages), tooLong: true, shrunk: Boolean(fontSize) };
 }
 
+/**
+ * Splits wrapped paragraphs into pages of at most `perPage` lines, as few pages as possible
+ * with the lines spread evenly over them. A paragraph that fits on one page is not split
+ * across two when it can be avoided.
+ */
+function paginate(paras, perPage, f) {
+  const total = paras.reduce((n, p) => n + p.length, 0);
+  const pageCount = Math.max(1, Math.ceil(total / perPage));
+  const base = Math.floor(total / pageCount);
+  const extra = total % pageCount;
+  for (let slack = 0; ; slack++) {
+    const cap = (i) => Math.min(perPage, base + (i < extra ? 1 : 0) + slack);
+    const pages = [];
+    let page = []; // { line, end }: `end` = the line finishes a sentence or paragraph
+    const flush = () => {
+      while (page.length && page[page.length - 1].line === '') page.pop();
+      if (page.length) pages.push({ fontSize: f, lines: page.map((x) => x.line) });
+      page = [];
+    };
+    // A full page ends at the end of a sentence: up to 3 lines move on to the next page.
+    const flushAtSentenceEnd = () => {
+      let k = page.length;
+      while (k > 0 && !page[k - 1].end && page.length - k < 3) k--;
+      if (k === 0 || !page[k - 1].end) return flush();
+      const carry = page.splice(k);
+      flush();
+      page = carry;
+    };
+    for (const para of paras) {
+      // Start a short paragraph on a new page rather than splitting it.
+      if (page.length && para.length <= cap(pages.length) && page.length + para.length > cap(pages.length)) flush();
+      for (const [i, line] of para.entries()) {
+        if (page.length === 0 && line === '') continue;
+        page.push({ line, end: i === para.length - 1 || SENTENCE_END.test(line) });
+        if (page.length >= cap(pages.length)) flushAtSentenceEnd();
+      }
+    }
+    flush();
+    if (pages.length <= pageCount || base + slack >= perPage) return pages;
+  }
+}
 
 const fontFor = (size) => `${FONT_WEIGHT} ${size}px ${FONT_STACK}`;
 

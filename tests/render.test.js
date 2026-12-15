@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutPages, LAYOUT, FONT_STACK, FONT_WEIGHT, placeLines, pageFrame } from '../site/render.js';
+import { layoutPages, LAYOUT, FONT_STACK, FONT_WEIGHT, placeLines, pageFrame, wordUnits } from '../site/render.js';
 
 const seg = new Intl.Segmenter('zh-Hant', { granularity: 'grapheme' });
 // Fake text metrics: ASCII letters/digits/space are 0.6em, everything else 1em.
@@ -26,11 +26,26 @@ test('explicit newlines are kept', () => {
   assert.equal(layoutPages('a\nb', measure).pages[0].lines.length, 2);
 });
 
-test('200 Chinese chars fit one page at a smaller font', () => {
-  const r = layoutPages('我'.repeat(200), measure);
+test('120 Chinese chars still fit one page at a smaller font (not below 44px)', () => {
+  const r = layoutPages('我'.repeat(120), measure);
   assert.equal(r.pages.length, 1);
-  assert.ok(r.pages[0].fontSize < 56);
+  assert.ok(r.pages[0].fontSize < 56 && r.pages[0].fontSize >= 44, String(r.pages[0].fontSize));
   assertFits(r);
+});
+
+// A whole essay crammed onto one image at 28px is unreadable on a phone: past 44px the post
+// becomes several images at the account's normal 56px instead.
+test('text that needs less than 44px on one page becomes several pages at 56px', () => {
+  const r = layoutPages('我'.repeat(200), measure);
+  assert.ok(r.pages.length >= 2, String(r.pages.length));
+  for (const p of r.pages) assert.equal(p.fontSize, 56);
+  assert.equal(r.pages.flatMap((p) => p.lines).join(''), '我'.repeat(200));
+  assertFits(r);
+});
+
+test('lines are spread evenly over the pages (no near-empty last page)', () => {
+  const r = layoutPages('我'.repeat(200), measure); // 16 lines of 13 at 56px, 7 fit a page
+  assert.deepEqual(r.pages.map((p) => p.lines.length), [6, 5, 5]);
 });
 
 test('long unbroken laughter wraps within the box', () => {
@@ -65,12 +80,14 @@ test('text beyond 10 pages is flagged tooLong and capped at 10 pages', () => {
   assert.equal(r.pages.length, 10);
 });
 
-test('medium-long text splits into a carousel at the minimum font', () => {
-  const r = layoutPages('長'.repeat(900), measure);
+test('long text that would need more than 10 pages at 56px uses a smaller size on every page', () => {
+  const r = layoutPages('長'.repeat(1200), measure);
   assert.ok(r.pages.length >= 2 && r.pages.length <= 10);
   assert.equal(r.tooLong, false);
-  for (const p of r.pages) assert.equal(p.fontSize, LAYOUT.minFont);
-  assert.equal(r.pages.flatMap((p) => p.lines).join(''), '長'.repeat(900));
+  const f = r.pages[0].fontSize;
+  assert.ok(f < 56 && f >= LAYOUT.minFont, String(f));
+  for (const p of r.pages) assert.equal(p.fontSize, f);
+  assert.equal(r.pages.flatMap((p) => p.lines).join(''), '長'.repeat(1200));
   assertFits(r);
 });
 
@@ -221,9 +238,17 @@ test('a chosen font size is used instead of the automatic one', () => {
   assertFits(long);
 });
 
-test('a chosen size too big for the box shrinks until it fits and says so', () => {
+test('a chosen size that does not fit one page continues on more pages at that size', () => {
   const r = layoutPages('我'.repeat(200), measure, LAYOUT, { fontSize: 80 });
-  assert.equal(r.pages.length, 1);
+  assert.ok(r.pages.length >= 2 && r.pages.length <= 10);
+  for (const p of r.pages) assert.equal(p.fontSize, 80);
+  assert.equal(r.shrunk, false);
+  assertFits(r);
+});
+
+test('a chosen size that would need more than 10 pages shrinks until it fits and says so', () => {
+  const r = layoutPages('我'.repeat(1500), measure, LAYOUT, { fontSize: 80 });
+  assert.ok(r.pages.length <= 10);
   assert.ok(r.pages[0].fontSize < 80);
   assert.equal(r.shrunk, true);
   assertFits(r);
@@ -266,4 +291,43 @@ test('a clause may end on a short line, so the list after it still pairs up', ()
   const lines = layoutPages('今日莊嚴宣誓國立陽明交通大學附屬高級中學向新竹高中、建功高中、新竹女中、六家高中、竹東高中、成功國中', measure).pages[0].lines;
   assert.ok(lines.includes('新竹女中、六家高中、'), lines.join(' / '));
   assert.ok(lines.includes('竹東高中、成功國中'), lines.join(' / '));
+});
+
+// From a real post: names are masked like 張○敏, and the dictionary sometimes mis-splits
+// (出現在 → 出|現在).
+test('a masked name like 張○敏 is one word', () => {
+  assert.ok(wordUnits('然而張○敏出現').includes('張○敏'), wordUnits('然而張○敏出現').join('|'));
+});
+
+test('a short clause ending a line does not pull the next clause apart', () => {
+  const lines = layoutPages('同學立刻強迫自己不再倚靠桌椅，堂堂正正站在張○敏面前，', measure).pages[0].lines;
+  assert.ok(lines.includes('堂堂正正站在張○敏面前，'), lines.join(' / '));
+});
+
+test('no break between two characters that form a word (出|現 in 出現在)', () => {
+  const lines = layoutPages('然而精神抖擻的張○敏出現在同學面前，', measure).pages[0].lines;
+  assert.ok(!lines.some((l) => l.endsWith('出')), lines.join(' / '));
+});
+
+test('a line does not start with a lone character cut from the word before (41秒 / 內)', () => {
+  const lines = layoutPages('張○敏在鐘響完的短短41秒內見招拆招，', measure).pages[0].lines;
+  assert.ok(!lines.some((l) => l.startsWith('內')), lines.join(' / '));
+});
+
+test('a page ends at punctuation, not in the middle of a sentence', () => {
+  // 7 lines fit a page at 56px: six one-line clauses, then one that takes two lines.
+  const short = '同學們都已經累壞了，';
+  const text = short.repeat(6) + '然而精神抖擻的老師出現在同學面前大聲宣布要拖堂，' + short.repeat(6);
+  const r = layoutPages(text, measure);
+  assert.ok(r.pages.length >= 2);
+  for (const p of r.pages) {
+    const last = p.lines[p.lines.length - 1];
+    assert.match(last, /[，。！？、；：…」』”]$/, r.pages.map((x) => x.lines.join(' / ')).join(' || '));
+  }
+});
+
+test('a clause just too long for a line splits evenly, not with a 3-character tail', () => {
+  const lines = layoutPages('同學立刻強迫自己不再倚靠桌椅，', measure).pages[0].lines;
+  assert.equal(lines.length, 2);
+  assert.ok(lines[1].length >= 5, lines.join(' / '));
 });

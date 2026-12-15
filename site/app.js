@@ -247,8 +247,7 @@ async function publishTell(t, btn, note, editorValue, editorSize) {
       if (status === 409) throw new Error('這則已經在發布中或已經發布過了');
       throw new Error(detail?.message ?? error.message);
     }
-    state.tab = 'published';
-    await loadQueue();
+    await loadQueue(); // stay on the current tab: the next submission is right there
     $('statusLine').replaceChildren(el('span', { class: 'good' }, '已發布 ✓ '),
       data?.permalink ? el('a', { href: data.permalink, target: '_blank', rel: 'noopener' }, '在 IG 查看') : '');
   } catch (e) {
