@@ -43,3 +43,13 @@ export function isMakeWebhookUrl(s) {
     return false;
   }
 }
+
+// Font size chosen in the editor (A− / A+), in px on the 1080px template. null = automatic.
+export const FONT_SIZE_MIN = 24;
+export const FONT_SIZE_MAX = 96;
+export const FONT_SIZE_STEP = 4;
+/** Next size after pressing A+ (dir 1) or A− (dir -1), stepping from the size the preview shows. */
+export function nextFontSize(chosen, shown, dir) {
+  const base = shown ?? chosen ?? 56;
+  return Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, base + dir * FONT_SIZE_STEP));
+}

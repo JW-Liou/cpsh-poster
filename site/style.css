@@ -44,3 +44,7 @@ label { display: grid; gap: 4px; margin: 0 0 12px; }
 .secret button { margin-bottom: 12px; }
 .state { font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+.size-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.size-row button { min-width: 44px; min-height: 44px; }
+.size-label { min-width: 7em; text-align: center; font-variant-numeric: tabular-nums; }

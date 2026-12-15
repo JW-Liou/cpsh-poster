@@ -50,3 +50,19 @@ test('Make webhook URL check: accepts hook.<zone>.make.com URLs only', () => {
   assert.equal(isMakeWebhookUrl('https://www.make.com/en/scenarios'), false);
   assert.equal(isMakeWebhookUrl('abc'), false);
 });
+
+// Editor A− / A+: steps of 4px from the size the preview currently uses, within 24–96px.
+import { nextFontSize, FONT_SIZE_MIN, FONT_SIZE_MAX } from '../site/logic.js';
+test('A+ / A− step 4px from the size in use (automatic or chosen)', () => {
+  assert.equal(nextFontSize(null, 56, +1), 60); // automatic 56 → 60
+  assert.equal(nextFontSize(null, 70, -1), 66);
+  assert.equal(nextFontSize(48, 48, +1), 52);
+  assert.equal(nextFontSize(48, 44, -1), 40); // chosen 48 was shrunk to 44: step from what is shown
+});
+test('font size stays within 24–96px', () => {
+  assert.equal(FONT_SIZE_MIN, 24);
+  assert.equal(FONT_SIZE_MAX, 96);
+  assert.equal(nextFontSize(96, 96, +1), 96);
+  assert.equal(nextFontSize(24, 24, -1), 24);
+  assert.equal(nextFontSize(null, 26, -1), 24);
+});

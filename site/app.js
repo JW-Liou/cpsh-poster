@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { renderImages } from './render.js';
-import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl } from './logic.js';
+import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl, nextFontSize } from './logic.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
@@ -14,7 +14,7 @@ const TABS = [
 ];
 
 const state = { session: null, tells: [], tab: 'queue', status: null, editing: new Set() };
-const previewCache = new Map(); // text -> Promise<{url, pageCount, tooLong}>
+const previewCache = new Map(); // size|text -> Promise<{url, pageCount, tooLong, shrunk, usedFontSize}>
 
 // ---------- helpers ----------
 function el(tag, props = {}, ...children) {
@@ -30,13 +30,14 @@ function el(tag, props = {}, ...children) {
 const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 const textOf = (t) => t.edited_text ?? t.original_text;
 
-function preview(text) {
-  if (!previewCache.has(text)) {
-    previewCache.set(text, renderImages(text).then(({ blobs, tooLong, pageCount }) => ({
-      url: URL.createObjectURL(blobs[0]), pageCount, tooLong,
+function preview(text, fontSize = null) {
+  const key = `${fontSize ?? 'auto'}|${text}`;
+  if (!previewCache.has(key)) {
+    previewCache.set(key, renderImages(text, { fontSize }).then(({ blobs, tooLong, pageCount, shrunk, usedFontSize }) => ({
+      url: URL.createObjectURL(blobs[0]), pageCount, tooLong, shrunk, usedFontSize,
     })));
   }
-  return previewCache.get(text);
+  return previewCache.get(key);
 }
 
 // ---------- routing ----------
@@ -115,13 +116,18 @@ function card(t) {
   const thumb = el('div', { class: 'thumb' }, img, badge);
   const meta = el('div', { class: 'meta' },
     el('span', {}, fmtTime(t.received_at)),
-    t.edited_text != null ? el('span', {}, '已編輯') : null);
+    t.edited_text != null ? el('span', {}, '已編輯') : null,
+    t.font_size != null ? el('span', {}, `字 ${t.font_size}px`) : null);
   const note = el('div', { class: 'note' });
   const actions = el('div', { class: 'actions' });
   const node = el('article', { class: 'card' }, thumb, meta, note, actions);
 
-  const paint = (text) => preview(text).then(({ url, pageCount, tooLong }) => {
+  let draftSize; // the editor's chosen size while it is open (null = automatic)
+  let shown = { usedFontSize: null, shrunk: false };
+  const paint = (text, size = t.font_size ?? null) => preview(text, size).then(({ url, pageCount, tooLong, shrunk, usedFontSize }) => {
     img.src = url;
+    shown = { usedFontSize, shrunk };
+    node.querySelector('.size-label')?.replaceChildren(sizeText(size, usedFontSize, shrunk));
     badge.hidden = pageCount < 2;
     badge.textContent = `1/${pageCount}`;
     node.dataset.tooLong = tooLong ? '1' : '';
@@ -155,7 +161,7 @@ function card(t) {
   if (can.skip === 'restore') actions.append(el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { status: 'new' })) }, '還原'));
   const pubBtn = el('button', {
     type: 'button', 'data-act': 'publish', disabled: can.publish === 'busy',
-    onclick: () => publishTell(t, pubBtn, note, editor()?.value),
+    onclick: () => publishTell(t, pubBtn, note, editor()?.value, editor() ? draftSize : undefined),
   }, { publish: '發布', retry: '重試', busy: '發布中…' }[can.publish]);
   actions.append(pubBtn);
 
@@ -163,21 +169,38 @@ function card(t) {
     if (node.querySelector('.editor')) return;
     const ta = el('textarea', { 'aria-label': '投稿文字' });
     ta.value = textOf(t);
+    draftSize = t.font_size ?? null;
     let timer;
-    ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => paint(ta.value), 300); });
+    const repaint = () => paint(ta.value, draftSize);
+    ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(repaint, 300); });
+    const setSize = (size) => { draftSize = size; repaint(); };
+    const sizeRow = el('div', { class: 'size-row' },
+      el('span', {}, '字體大小'),
+      el('button', { type: 'button', class: 'ghost', 'aria-label': '字變小', onclick: () => setSize(nextFontSize(draftSize, shown.usedFontSize, -1)) }, 'A−'),
+      el('span', { class: 'size-label' }, sizeText(draftSize, shown.usedFontSize, shown.shrunk)),
+      el('button', { type: 'button', class: 'ghost', 'aria-label': '字變大', onclick: () => setSize(nextFontSize(draftSize, shown.usedFontSize, +1)) }, 'A+'),
+      el('button', { type: 'button', class: 'ghost', onclick: () => setSize(null) }, '自動'));
+    const hint = el('p', { class: 'hint' }, '按 Enter 換行；按兩次 Enter 會空一行。沒有手動換行的地方，會自動在標點或詞語之間換行。');
     const save = el('button', {
       type: 'button',
       onclick: () => act(async () => {
         if (ta.value.trim() === '') throw new Error('內容不能是空的');
-        await updateTell(t.id, { edited_text: ta.value === t.original_text ? null : ta.value });
+        await updateTell(t.id, { edited_text: ta.value === t.original_text ? null : ta.value, font_size: draftSize });
       }),
     }, '儲存');
-    const reset = el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { edited_text: null })) }, '還原原文');
+    const reset = el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { edited_text: null, font_size: null })) }, '還原原文');
     const cancel = el('button', { type: 'button', class: 'ghost', onclick: () => renderQueue() }, '取消');
-    node.insertBefore(el('div', { class: 'editor' }, ta, el('div', { class: 'actions' }, save, reset, cancel)), meta);
+    node.insertBefore(el('div', { class: 'editor' }, ta, hint, sizeRow, el('div', { class: 'actions' }, save, reset, cancel)), meta);
+    repaint();
     ta.focus();
   }
   return node;
+}
+
+function sizeText(chosen, used, shrunk) {
+  if (used == null) return chosen ? `${chosen}px` : '自動';
+  if (chosen == null) return `自動（${used}px）`;
+  return shrunk ? `${used}px（${chosen}px 放不下，已縮小）` : `${used}px`;
 }
 
 async function act(fn) {
@@ -193,8 +216,9 @@ function alertInline(msg) {
 
 // Render → upload JPEGs (public bucket, IG fetches them) → ask the publish function to post.
 // `editorValue` is the open editor's text: what the preview shows is what gets posted.
-async function publishTell(t, btn, note, editorValue) {
+async function publishTell(t, btn, note, editorValue, editorSize) {
   const text = textToPublish(t, editorValue);
+  const fontSize = editorSize !== undefined ? editorSize : t.font_size ?? null;
   if (text === null) {
     note.replaceChildren(el('span', { class: 'bad' }, '內容是空的，不能發布'));
     return;
@@ -203,10 +227,10 @@ async function publishTell(t, btn, note, editorValue) {
   btn.textContent = '發布中…';
   note.replaceChildren(el('span', {}, '產生圖片並上傳 IG 中，請勿關閉頁面…'));
   try {
-    if (editorValue !== undefined && text !== textOf(t)) {
-      await updateTell(t.id, { edited_text: text === t.original_text ? null : text });
+    if (editorValue !== undefined && (text !== textOf(t) || fontSize !== (t.font_size ?? null))) {
+      await updateTell(t.id, { edited_text: text === t.original_text ? null : text, font_size: fontSize });
     }
-    const { blobs, tooLong } = await renderImages(text);
+    const { blobs, tooLong } = await renderImages(text, { fontSize });
     if (tooLong) throw new Error('太長，請先編輯縮短');
     const stamp = Date.now(); // fresh paths so IG never gets a cached older image
     const paths = [];

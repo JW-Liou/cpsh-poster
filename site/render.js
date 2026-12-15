@@ -5,7 +5,7 @@ import { IMAGE_MIME, IMAGE_QUALITY } from './logic.js';
 
 export const LAYOUT = {
   size: 1080,
-  maxWidth: 640,
+  maxWidth: 760,     // the widest lines in the account's long posts
   top: 312,          // text box 480px tall, centred on the white box
   bottom: 792,
   centerX: 540,      // centre of the template's white box (x 97–983, y 109–994)
@@ -40,72 +40,175 @@ export const FONT_STACK = '"Noto Serif", "Noto Sans TC", sans-serif';
 export const FONT_WEIGHT = 900;
 export const TEMPLATE_URL = new URL('./assets/template.png', import.meta.url).href;
 
-const CLOSING = /^[，。、！？；：」』）)!?,.…]/;
-const WORDISH = /^[A-Za-z0-9'’\-_.:/@#%&?=+~]$/;
-const segmenter = new Intl.Segmenter('zh-Hant', { granularity: 'grapheme' });
-const graphemes = (s) => Array.from(segmenter.segment(s), (x) => x.segment);
+const CLOSING = /^[，。、！？；：」』）)\]】》〉”’!?,.…~～]/;
+const OPENING = /^[「『（(\[【《〈“‘]+$/;
+// Single-character particles belong to the word before: a line never starts with 的 / 了 / 嗎 ….
+const PARTICLE = /^[的了嗎呢吧啊啦喔囉耶]$/;
+// A clause ends after pause punctuation (optionally followed by closing quotes) or a space.
+const CLAUSE_END = /(?:[，。、！？；：,.!?;:…~～][」』）)\]】》〉”’]*|\s)\s*$/u;
+const graphemeSeg = new Intl.Segmenter('zh-Hant', { granularity: 'grapheme' });
+const wordSeg = new Intl.Segmenter('zh-Hant', { granularity: 'word' });
+const graphemes = (s) => Array.from(graphemeSeg.segment(s), (x) => x.segment);
 
-/** Graphemes, with runs of Latin word characters kept together and spaces attached to the unit before. */
-export function segmentUnits(text) {
+/**
+ * Words (dictionary-based for Chinese), never to be split across lines. Spaces and closing
+ * punctuation stick to the word before, opening punctuation to the word after.
+ */
+export function wordUnits(text) {
   const units = [];
-  for (const g of graphemes(text)) {
-    const last = units[units.length - 1];
-    if (last !== undefined && /^\s+$/.test(g)) {
-      units[units.length - 1] = last + g;
-    } else if (last !== undefined && WORDISH.test(g) && /[A-Za-z0-9'’\-_.:/@#%&?=+~]$/.test(last)) {
-      units[units.length - 1] = last + g;
+  let open = '';
+  for (const { segment } of wordSeg.segment(text)) {
+    const last = units.length - 1;
+    if (!open && last >= 0 && (/^\s+$/.test(segment) || CLOSING.test(segment) || (PARTICLE.test(segment) && !/\s$/.test(units[last])))) {
+      units[last] += segment;
+    } else if (OPENING.test(segment)) {
+      open += segment;
     } else {
-      units.push(g);
+      units.push(open + segment);
+      open = '';
     }
   }
+  if (open) units.push(open);
   return units;
 }
 
+function clausesOf(units) {
+  const out = [];
+  let cur = [];
+  for (const u of units) {
+    cur.push(u);
+    if (CLAUSE_END.test(u)) {
+      out.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+/** Word-by-word fill of `units` at width `w` (graphemes only for a word wider than a line). */
+function wrapWords(units, w, measure) {
+  const lines = [];
+  let cur = '';
+  const fits = (s) => measure(s.trimEnd()) <= w;
+  const flush = () => {
+    lines.push(cur.trimEnd());
+    cur = '';
+  };
+  const placeGrapheme = (g) => {
+    if (cur === '' || fits(cur + g)) {
+      cur += g;
+    } else if (CLOSING.test(g)) {
+      // Never start a line with closing punctuation: carry the previous grapheme down with it.
+      const gs = graphemes(cur.trimEnd());
+      const carry = gs.pop();
+      cur = gs.join('');
+      flush();
+      cur = carry + g;
+    } else {
+      flush();
+      cur = g.trimStart();
+    }
+  };
+  for (const u of units) {
+    if (fits(cur + u)) {
+      cur += u;
+      continue;
+    }
+    if (cur !== '') flush();
+    if (fits(u)) cur = u;
+    else for (const g of graphemes(u)) placeGrapheme(g);
+  }
+  lines.push(cur); // the last line keeps a trailing space: the next clause may join it
+  return lines;
+}
+
+// Words that start a new thought: a good place for a line to begin.
+const JOINERS = new Set(['還有', '除了', '但是', '可是', '不過', '因為', '所以', '然後', '而且', '結果', '如果',
+  '就是', '只是', '或是', '還是', '甚至', '其實', '一直', '有點', '雖然', '然而', '於是', '接著', '我是', '他是', '她是',
+  '向', '在', '對', '跟', '和', '把', '被', '從', '給']);
+// A line ending in 的 / 之 / 地 cuts a modifier off from the word it describes.
+const CLINGS = /[的之地]\s*$/;
+
 /**
+ * A clause that needs several lines, split between words into the fewest lines, choosing
+ * among those the most even split, avoiding breaks after 的 and preferring breaks before
+ * joining words (還有, 但是 …).
+ */
+function wrapClauseNaturally(units, w, measure) {
+  const greedy = wrapWords(units, w, measure);
+  const n = units.length;
+  const L = greedy.length;
+  // Only a clause of a few lines needs this; a wall of text (hundreds of words) is filled greedily.
+  if (L < 2 || L > 4 || n > 120 || units.some((u) => measure(u.trimEnd()) > w)) return greedy;
+  const width = (i, j) => measure(units.slice(i, j).join('').trimEnd());
+  const lineCost = (i, j) => {
+    const wd = width(i, j);
+    if (wd > w) return Infinity;
+    // The clause's last line may be short: the next clause can fill it up.
+    let c = ((w - wd) / w) ** 2 * (j === n ? 0.25 : 1);
+    if (j < n && CLINGS.test(units[j - 1])) c += 0.3;
+    if (j < n && JOINERS.has(units[j].trim())) c -= 0.2;
+    return c;
+  };
+  // best[k][i]: cheapest way to put units[0..i) on k lines; from[k][i]: where line k starts.
+  const best = Array.from({ length: L + 1 }, () => new Array(n + 1).fill(Infinity));
+  const from = Array.from({ length: L + 1 }, () => new Array(n + 1).fill(-1));
+  best[0][0] = 0;
+  for (let k = 1; k <= L; k++) {
+    for (let j = 1; j <= n; j++) {
+      // Walk the line's start back from j only while the line still fits.
+      for (let i = j - 1; i >= k - 1; i--) {
+        const lc = lineCost(i, j);
+        if (lc === Infinity) break;
+        if (best[k - 1][i] === Infinity) continue;
+        const c = best[k - 1][i] + lc;
+        if (c < best[k][j]) {
+          best[k][j] = c;
+          from[k][j] = i;
+        }
+      }
+    }
+  }
+  if (best[L][n] === Infinity) return greedy;
+  const lines = [];
+  for (let k = L, j = n; k > 0; j = from[k][j], k--) lines.unshift(units.slice(from[k][j], j).join(''));
+  return lines.map((l, i) => (i < lines.length - 1 ? l.trimEnd() : l));
+}
+
+/**
+ * Breaks one paragraph the way the account's posts do: whole clauses per line (short ones may
+ * share a line), a clause too long for one line split evenly between words, never inside a word.
  * @param {string} text one paragraph (no newlines)
  * @param {number} maxWidth
  * @param {(s: string) => number} measure width at the current font size
  * @returns {string[]}
  */
 export function wrapParagraph(text, maxWidth, measure) {
+  const stub = maxWidth * 0.25; // a line part shorter than this (~3 characters) isn't left alone
+  const fits = (s) => measure(s.trimEnd()) <= maxWidth;
   const lines = [];
   let cur = '';
-  const place = (unit) => {
-    if (measure(cur + unit) <= maxWidth || cur === '') {
-      cur += unit;
-      return;
+  for (const clause of clausesOf(wordUnits(text))) {
+    const s = clause.join('');
+    if (fits(cur + s)) {
+      cur += s;
+      continue;
     }
-    if (CLOSING.test(unit)) {
-      // Never start a line with closing punctuation: carry the previous grapheme down with it.
-      const gs = graphemes(cur);
-      const carry = gs.pop();
-      lines.push(gs.join('').trimEnd());
-      cur = carry + unit;
-      return;
+    if (cur !== '' && measure(cur.trimEnd()) >= stub) {
+      lines.push(cur.trimEnd());
+      cur = '';
     }
-    // Prefer breaking at the last space inside the line (a pause in the submission), as long as
-    // that doesn't leave a short first part on its own.
-    const sp = cur.search(/\s\S+$/u);
-    if (sp > 0) {
-      const head = cur.slice(0, sp).trimEnd();
-      const tail = cur.slice(sp).trimStart();
-      if (measure(head) >= maxWidth * 0.4 && measure(tail + unit) <= maxWidth) {
-        lines.push(head);
-        cur = tail + unit;
-        return;
-      }
+    if (cur === '' && fits(s)) {
+      cur = s;
+      continue;
     }
-    lines.push(cur.trimEnd());
-    cur = unit.trimStart();
-  };
-  for (const unit of segmentUnits(text)) {
-    if (measure(unit.trimEnd()) > maxWidth) {
-      for (const g of graphemes(unit)) place(g);
-    } else {
-      place(unit);
-    }
+    // Too long for one line (or continuing a short stub): split between words.
+    const parts = cur === '' ? wrapClauseNaturally(clause, maxWidth, measure) : wrapWords([cur, ...clause], maxWidth, measure);
+    lines.push(...parts.slice(0, -1));
+    cur = parts[parts.length - 1];
   }
-  lines.push(cur.trimEnd());
+  if (cur !== '' || lines.length === 0) lines.push(cur.trimEnd());
   return lines;
 }
 
@@ -114,24 +217,33 @@ export function wrapParagraph(text, maxWidth, measure) {
  * @param {(s: string, fontSize: number) => number} measure
  * @returns {{pages: Array<{fontSize: number, lines: string[]}>, tooLong: boolean}}
  */
-export function layoutPages(text, measure, opts = LAYOUT) {
+export function layoutPages(text, measure, opts = LAYOUT, { fontSize = null } = {}) {
   const paragraphs = text.replace(/\r\n?/g, '\n').trim().split('\n');
   const boxH = opts.bottom - opts.top;
   const wrapAll = (f) =>
     paragraphs.map((p) => (p.trim() === '' ? [''] : wrapParagraph(p, opts.maxWidth, (s) => measure(s, f))));
 
-  // A short one-liner gets the bigger size, shrinking only while it still fits on one line.
-  const single = paragraphs.length === 1 ? paragraphs[0].trim() : null;
-  if (single) {
-    for (let f = opts.oneLineMaxFont; f > opts.maxFont; f -= opts.step) {
-      if (measure(single, f) <= opts.maxWidth) return { pages: [{ fontSize: f, lines: [single] }], tooLong: false };
+  // A size chosen in the editor is used as is, shrinking only if the text wouldn't fit the box.
+  if (fontSize) {
+    for (let f = fontSize; f >= opts.minFont; f -= opts.step) {
+      const lines = wrapAll(f).flat();
+      if (lines.length * f * opts.lineHeight <= boxH) {
+        return { pages: [{ fontSize: f, lines }], tooLong: false, shrunk: f !== fontSize };
+      }
     }
-  }
-
-  for (let f = opts.maxFont; f >= opts.minFont; f -= opts.step) {
-    const lines = wrapAll(f).flat();
-    if (lines.length * f * opts.lineHeight <= boxH) {
-      return { pages: [{ fontSize: f, lines }], tooLong: false };
+  } else {
+    // A short one-liner gets the bigger size, shrinking only while it still fits on one line.
+    const single = paragraphs.length === 1 ? paragraphs[0].trim() : null;
+    if (single) {
+      for (let f = opts.oneLineMaxFont; f > opts.maxFont; f -= opts.step) {
+        if (measure(single, f) <= opts.maxWidth) return { pages: [{ fontSize: f, lines: [single] }], tooLong: false, shrunk: false };
+      }
+    }
+    for (let f = opts.maxFont; f >= opts.minFont; f -= opts.step) {
+      const lines = wrapAll(f).flat();
+      if (lines.length * f * opts.lineHeight <= boxH) {
+        return { pages: [{ fontSize: f, lines }], tooLong: false, shrunk: false };
+      }
     }
   }
 
@@ -155,8 +267,9 @@ export function layoutPages(text, measure, opts = LAYOUT) {
   }
   flush();
   const tooLong = pages.length > opts.maxPages;
-  return { pages: pages.slice(0, opts.maxPages), tooLong };
+  return { pages: pages.slice(0, opts.maxPages), tooLong, shrunk: Boolean(fontSize) && fontSize !== f };
 }
+
 
 const fontFor = (size) => `${FONT_WEIGHT} ${size}px ${FONT_STACK}`;
 
@@ -216,19 +329,22 @@ function canvasMeasure(ctx) {
   };
 }
 
-/** Renders every page of `text` to JPEG blobs (Instagram accepts JPEG only). */
-export async function renderImages(text) {
+/**
+ * Renders every page of `text` to JPEG blobs (Instagram accepts JPEG only).
+ * `fontSize` is the size chosen in the editor (null = automatic).
+ */
+export async function renderImages(text, { fontSize = null } = {}) {
   const { template } = await loadAssets(text);
   const canvas = document.createElement('canvas');
   const frame = pageFrame();
   canvas.width = frame.width;
   canvas.height = frame.height;
   const ctx = canvas.getContext('2d');
-  const { pages, tooLong } = layoutPages(text, canvasMeasure(ctx));
+  const { pages, tooLong, shrunk } = layoutPages(text, canvasMeasure(ctx), LAYOUT, { fontSize });
   const blobs = [];
   for (const page of pages) {
     drawPage(ctx, template, page);
     blobs.push(await new Promise((r) => canvas.toBlob(r, IMAGE_MIME, IMAGE_QUALITY)));
   }
-  return { blobs, tooLong, pageCount: pages.length };
+  return { blobs, tooLong, shrunk, pageCount: pages.length, usedFontSize: pages[0]?.fontSize ?? null };
 }

@@ -122,9 +122,9 @@ test('several lines: the whole ink block is centred both ways, lines spaced by l
 });
 
 test('a one-liner too wide for 70px shrinks only as far as it still fits on one line', () => {
-  const r = layoutPages('我'.repeat(10), measure); // 10em: 70→640/10 = 64px fits one line
-  assert.equal(r.pages[0].fontSize, 64);
-  assert.deepEqual(r.pages[0].lines, ['我'.repeat(10)]);
+  const r = layoutPages('我'.repeat(12), measure); // 12em: 70→760/12 = 62px fits one line
+  assert.equal(r.pages[0].fontSize, 62);
+  assert.deepEqual(r.pages[0].lines, ['我'.repeat(12)]);
 });
 
 test('text that needs more than one line uses the normal size (max 56px)', () => {
@@ -158,4 +158,112 @@ test('a space very early in the line does not leave a lonely first word', () => 
   const r = layoutPages('好 ' + '一'.repeat(30), measure);
   assert.ok(r.pages[0].lines[0].startsWith('好 一'), r.pages[0].lines[0]);
   assertFits(r);
+});
+
+// Line breaking learned from the account's own posts (edited by hand by the account owner):
+// whole clauses per line, never inside a word, lines reasonably even.
+const words = new Intl.Segmenter('zh-Hant', { granularity: 'word' });
+const wordBoundaries = (text) => {
+  const b = new Set([0]);
+  let i = 0;
+  for (const { segment } of words.segment(text)) { i += segment.length; b.add(i); }
+  return b;
+};
+const assertNoWordSplit = (text, lines) => {
+  const ok = wordBoundaries(text);
+  let i = 0;
+  for (const line of lines.slice(0, -1)) {
+    i = text.indexOf(line, i) + line.length;
+    while (/\s/.test(text[i] ?? '')) i++;
+    assert.ok(ok.has(i) || ok.has(i - 1) && /\s/.test(text[i - 1]), `line break inside a word after: ${line}`);
+  }
+};
+
+test('lines go up to the width the account uses for long posts (760px)', () => {
+  assert.equal(LAYOUT.maxWidth, 760);
+});
+
+test('no punctuation: breaks between words, with even lines', () => {
+  const text = '班上比較特殊的同學上課一直發言有點繃不住怎麼辦';
+  const r = layoutPages(text, measure);
+  assert.deepEqual(r.pages[0].lines, ['班上比較特殊的同學上課', '一直發言有點繃不住怎麼辦']);
+});
+
+test('clauses stay whole: short ones share a line, each line ends at punctuation', () => {
+  const r = layoutPages('想起來了，我全都想起來了，我根本不是學測電神，我不是分科戰士，我不是追逐繁星的孩子', measure);
+  assert.deepEqual(r.pages[0].lines, ['想起來了，我全都想起來了，', '我根本不是學測電神，', '我不是分科戰士，', '我不是追逐繁星的孩子']);
+});
+
+test('a list separated by 、 breaks after the 、', () => {
+  const r = layoutPages('新竹高中、建功高中、新竹女中、六家高中、竹東高中、成功國中、東興國中、勝利國中選戰', measure);
+  assert.deepEqual(r.pages[0].lines, ['新竹高中、建功高中、', '新竹女中、六家高中、', '竹東高中、成功國中、', '東興國中、勝利國中選戰']);
+});
+
+test('a clause too long for one line is split between words, never inside one', () => {
+  const texts = [
+    '同學明白自己再也沒有任何機會阻止生涯課的誕生了，張○敏的魔音如同核爆一般在竹北發起邪惡的光芒，學生們的耐心在拖堂中灰飛煙滅',
+    '今日莊嚴宣誓國立陽明交通大學附屬高級中學向新竹高中、建功高中宣戰',
+  ];
+  for (const text of texts) {
+    const r = layoutPages(text, measure);
+    assertFits(r);
+    assertNoWordSplit(text, r.pages.flatMap((p) => p.lines));
+  }
+});
+
+// The editor can pin a font size per post (A− / A+); null means automatic.
+test('a chosen font size is used instead of the automatic one', () => {
+  const r = layoutPages('Hiu 三小啦', measure, LAYOUT, { fontSize: 40 });
+  assert.equal(r.pages[0].fontSize, 40);
+  assert.equal(r.shrunk, false);
+  const long = layoutPages('我'.repeat(30), measure, LAYOUT, { fontSize: 64 });
+  assert.equal(long.pages[0].fontSize, 64);
+  assertFits(long);
+});
+
+test('a chosen size too big for the box shrinks until it fits and says so', () => {
+  const r = layoutPages('我'.repeat(200), measure, LAYOUT, { fontSize: 80 });
+  assert.equal(r.pages.length, 1);
+  assert.ok(r.pages[0].fontSize < 80);
+  assert.equal(r.shrunk, true);
+  assertFits(r);
+});
+
+test('automatic size is unchanged when no size is chosen', () => {
+  assert.equal(layoutPages('Hiu 三小啦', measure, LAYOUT, { fontSize: null }).pages[0].fontSize, 70);
+  assert.equal(layoutPages('Hiu 三小啦', measure).shrunk, false);
+});
+
+test('balancing never splits a clause that fits on a line', () => {
+  // 13 characters fit a 760px line at 56px; evening out the long clause after it must not
+  // narrow this one.
+  const text = '在生涯課鐘聲響完四十秒內，' + '同學明白自己再也沒有任何機會阻止生涯課的誕生了';
+  const lines = layoutPages(text, measure).pages.flatMap((p) => p.lines);
+  assert.equal(lines[0], '在生涯課鐘聲響完四十秒內，', lines.join(' / '));
+});
+
+test('a line never starts with a particle like 的 / 了', () => {
+  const r = layoutPages('我不是追逐繁星的孩子我是炮灰', measure);
+  for (const { line } of allLines(r)) assert.ok(!/^[的了嗎呢吧啊啦]/.test(line), line);
+});
+
+test('the space between a word and the next clause is kept', () => {
+  const lines = layoutPages('下學期上家政課有福了 除了狗屎換裝狗屎菜單外還有muse 🙌🙌', measure).pages[0].lines;
+  assert.ok(lines.some((l) => l.includes('muse 🙌🙌')), lines.join(' / '));
+});
+
+test('a long clause is not broken right after 的 (it belongs with the next word)', () => {
+  const lines = layoutPages('我不是追逐繁星的孩子我是炮灰', measure).pages[0].lines;
+  assert.deepEqual(lines, ['我不是追逐繁星的孩子', '我是炮灰']);
+});
+
+test('a long clause prefers a break before a joining word like 還有 / 但是', () => {
+  const lines = layoutPages('除了狗屎換裝狗屎菜單外還有好吃的', measure).pages[0].lines;
+  assert.deepEqual(lines, ['除了狗屎換裝狗屎菜單外', '還有好吃的']);
+});
+
+test('a clause may end on a short line, so the list after it still pairs up', () => {
+  const lines = layoutPages('今日莊嚴宣誓國立陽明交通大學附屬高級中學向新竹高中、建功高中、新竹女中、六家高中、竹東高中、成功國中', measure).pages[0].lines;
+  assert.ok(lines.includes('新竹女中、六家高中、'), lines.join(' / '));
+  assert.ok(lines.includes('竹東高中、成功國中'), lines.join(' / '));
 });
