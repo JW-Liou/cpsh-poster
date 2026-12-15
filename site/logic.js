@@ -53,3 +53,9 @@ export function nextFontSize(chosen, shown, dir) {
   const base = shown ?? chosen ?? 56;
   return Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, base + dir * FONT_SIZE_STEP));
 }
+
+/** Index of the image in view in a horizontally scrolled strip of `count` images `width` wide. */
+export function visiblePage(scrollLeft, width, count) {
+  if (!(width > 0)) return 0;
+  return Math.min(count - 1, Math.max(0, Math.round(scrollLeft / width)));
+}

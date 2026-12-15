@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { renderImages } from './render.js';
-import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl, nextFontSize } from './logic.js';
+import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl, nextFontSize, visiblePage } from './logic.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
@@ -14,7 +14,7 @@ const TABS = [
 ];
 
 const state = { session: null, tells: [], tab: 'queue', status: null, editing: new Set() };
-const previewCache = new Map(); // size|text -> Promise<{url, pageCount, tooLong, shrunk, usedFontSize}>
+const previewCache = new Map(); // size|text -> Promise<{urls, pageCount, tooLong, shrunk, usedFontSize}>
 
 // ---------- helpers ----------
 function el(tag, props = {}, ...children) {
@@ -34,7 +34,7 @@ function preview(text, fontSize = null) {
   const key = `${fontSize ?? 'auto'}|${text}`;
   if (!previewCache.has(key)) {
     previewCache.set(key, renderImages(text, { fontSize }).then(({ blobs, tooLong, pageCount, shrunk, usedFontSize }) => ({
-      url: URL.createObjectURL(blobs[0]), pageCount, tooLong, shrunk, usedFontSize,
+      urls: blobs.map((b) => URL.createObjectURL(b)), pageCount, tooLong, shrunk, usedFontSize,
     })));
   }
   return previewCache.get(key);
@@ -111,9 +111,21 @@ function renderQueue() {
 }
 
 function card(t) {
-  const img = el('img', { alt: '貼文預覽', loading: 'lazy' });
+  // Every image of the post, side by side: swipe on a phone, ‹ › on a computer.
+  const strip = el('div', { class: 'strip' }, el('img', { alt: '貼文預覽' }));
   const badge = el('span', { class: 'pages', hidden: true });
-  const thumb = el('div', { class: 'thumb' }, img, badge);
+  const go = (dir) => strip.scrollBy({ left: dir * strip.clientWidth, behavior: 'smooth' });
+  const prev = el('button', { type: 'button', class: 'nav prev', 'aria-label': '上一張', hidden: true, onclick: () => go(-1) }, '‹');
+  const next = el('button', { type: 'button', class: 'nav next', 'aria-label': '下一張', hidden: true, onclick: () => go(1) }, '›');
+  const thumb = el('div', { class: 'thumb' }, strip, badge, prev, next);
+  let pageCount = 1;
+  const showPage = () => {
+    const i = visiblePage(strip.scrollLeft, strip.clientWidth, pageCount);
+    badge.textContent = `${i + 1}/${pageCount}`;
+    prev.hidden = pageCount < 2 || i === 0;
+    next.hidden = pageCount < 2 || i === pageCount - 1;
+  };
+  strip.addEventListener('scroll', showPage, { passive: true });
   const meta = el('div', { class: 'meta' },
     el('span', {}, fmtTime(t.received_at)),
     t.edited_text != null ? el('span', {}, '已編輯') : null,
@@ -124,12 +136,15 @@ function card(t) {
 
   let draftSize; // the editor's chosen size while it is open (null = automatic)
   let shown = { usedFontSize: null, shrunk: false };
-  const paint = (text, size = t.font_size ?? null) => preview(text, size).then(({ url, pageCount, tooLong, shrunk, usedFontSize }) => {
-    img.src = url;
+  const paint = (text, size = t.font_size ?? null) => preview(text, size).then(({ urls, pageCount: n, tooLong, shrunk, usedFontSize }) => {
+    const at = visiblePage(strip.scrollLeft, strip.clientWidth, n); // keep the image in view while editing
+    strip.replaceChildren(...urls.map((src, i) => el('img', { src, alt: `貼文預覽 第 ${i + 1} 張，共 ${n} 張` })));
+    strip.scrollLeft = at * strip.clientWidth;
+    pageCount = n;
     shown = { usedFontSize, shrunk };
     node.querySelector('.size-label')?.replaceChildren(sizeText(size, usedFontSize, shrunk));
-    badge.hidden = pageCount < 2;
-    badge.textContent = `1/${pageCount}`;
+    badge.hidden = n < 2;
+    showPage();
     node.dataset.tooLong = tooLong ? '1' : '';
     const pub = actions.querySelector('[data-act="publish"]');
     if (pub && pub.textContent !== '發布中…') {

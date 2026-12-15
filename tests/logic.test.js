@@ -66,3 +66,15 @@ test('font size stays within 24–96px', () => {
   assert.equal(nextFontSize(24, 24, -1), 24);
   assert.equal(nextFontSize(null, 26, -1), 24);
 });
+
+// Swipeable preview of a multi-image post: which image is in view.
+import { visiblePage } from '../site/logic.js';
+test('the image in view is the one the strip is scrolled to (nearest, clamped)', () => {
+  assert.equal(visiblePage(0, 300, 5), 0);
+  assert.equal(visiblePage(300, 300, 5), 1);
+  assert.equal(visiblePage(440, 300, 5), 1); // mid-swipe: nearest
+  assert.equal(visiblePage(460, 300, 5), 2);
+  assert.equal(visiblePage(5000, 300, 5), 4);
+  assert.equal(visiblePage(-20, 300, 5), 0);
+  assert.equal(visiblePage(100, 0, 5), 0); // not laid out yet
+});
