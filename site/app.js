@@ -132,6 +132,8 @@ function card(t) {
     next.hidden = pageCount < 2 || i === pageCount - 1;
   };
   strip.addEventListener('scroll', showPage, { passive: true });
+  strip.addEventListener('scrollend', () => { goal = null; });
+  strip.addEventListener('pointerdown', () => { goal = null; }, { passive: true }); // a swipe takes over
   const meta = el('div', { class: 'meta' },
     el('span', {}, fmtTime(t.received_at)),
     t.edited_text != null ? el('span', {}, '已編輯') : null,
