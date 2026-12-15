@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutPages, LAYOUT, FONT_STACK, FONT_WEIGHT, placeLines } from '../site/render.js';
+import { layoutPages, LAYOUT, FONT_STACK, FONT_WEIGHT, placeLines, pageFrame } from '../site/render.js';
 
 const seg = new Intl.Segmenter('zh-Hant', { granularity: 'grapheme' });
 // Fake text metrics: ASCII letters/digits/space are 0.6em, everything else 1em.
@@ -130,4 +130,18 @@ test('a one-liner too wide for 70px shrinks only as far as it still fits on one 
 test('text that needs more than one line uses the normal size (max 56px)', () => {
   assert.equal(layoutPages('我'.repeat(16), measure).pages[0].fontSize, 56);
   assert.equal(layoutPages('我謹代表陽交附中，\n向竹北高中開戰', measure).pages[0].fontSize, 56);
+});
+
+// IG's grid shows posts as 3:4 tiles; a square image gets its sides cut and the card looks too big.
+// The account's older posts are portrait with beige above and below. The IG publishing API only
+// accepts aspect ratios from 4:5 to 1.91:1, so 4:5 (1080×1350) is the tallest we can post.
+test('pages are 4:5 portrait with the square template centred on template-coloured padding', () => {
+  const f = pageFrame();
+  assert.equal(f.width, 1080);
+  assert.equal(f.height, 1350);
+  assert.ok(f.width / f.height >= 0.8, 'IG API rejects anything taller than 4:5');
+  assert.equal(f.templateY, 135);
+  assert.equal(f.templateY * 2 + LAYOUT.size, f.height);
+  assert.equal(f.background, '#f1efeb'); // the template's edge colour
+  assert.equal(f.textCenterY, LAYOUT.centerY + 135);
 });

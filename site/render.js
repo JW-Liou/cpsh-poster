@@ -17,7 +17,21 @@ export const LAYOUT = {
   lineHeight: 1.2,
   color: '#111',
   maxPages: 10,
+  pageHeight: 1350,     // 4:5 portrait, the tallest ratio the IG publishing API accepts
+  background: '#f1efeb', // the template's edge colour, used for the padding above and below
 };
+
+/** Page geometry: the square template centred vertically on a 4:5 page. */
+export function pageFrame(opts = LAYOUT) {
+  const templateY = (opts.pageHeight - opts.size) / 2;
+  return {
+    width: opts.size,
+    height: opts.pageHeight,
+    templateY,
+    background: opts.background,
+    textCenterY: opts.centerY + templateY,
+  };
+}
 
 // Matches the account's posts (IG story text): heavy serif Latin, bold sans Chinese.
 // index.html loads Noto Serif only at 900 and Noto Sans TC only at 700; requesting 900
@@ -165,9 +179,12 @@ export function placeLines(metrics, lh, cx, cy) {
   return metrics.map((m, i) => ({ x: cx - (m.right - m.left) / 2, y: base + i * lh }));
 }
 
-/** Draws one page (template + text whose ink is centred on the white box) onto a 1080×1080 context. */
+/** Draws one page (template + text whose ink is centred on the white box) onto a 1080×1350 context. */
 export function drawPage(ctx, template, page, opts = LAYOUT) {
-  ctx.drawImage(template, 0, 0, opts.size, opts.size);
+  const frame = pageFrame(opts);
+  ctx.fillStyle = frame.background;
+  ctx.fillRect(0, 0, frame.width, frame.height);
+  ctx.drawImage(template, 0, frame.templateY, opts.size, opts.size);
   ctx.fillStyle = opts.color;
   ctx.font = fontFor(page.fontSize);
   ctx.textAlign = 'left';
@@ -176,7 +193,7 @@ export function drawPage(ctx, template, page, opts = LAYOUT) {
     const t = ctx.measureText(line);
     return { left: t.actualBoundingBoxLeft, right: t.actualBoundingBoxRight, ascent: t.actualBoundingBoxAscent, descent: t.actualBoundingBoxDescent };
   });
-  const pos = placeLines(metrics, page.fontSize * opts.lineHeight, opts.centerX, opts.centerY);
+  const pos = placeLines(metrics, page.fontSize * opts.lineHeight, opts.centerX, frame.textCenterY);
   page.lines.forEach((line, i) => ctx.fillText(line, pos[i].x, pos[i].y));
 }
 
@@ -191,7 +208,9 @@ function canvasMeasure(ctx) {
 export async function renderImages(text) {
   const { template } = await loadAssets(text);
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = LAYOUT.size;
+  const frame = pageFrame();
+  canvas.width = frame.width;
+  canvas.height = frame.height;
   const ctx = canvas.getContext('2d');
   const { pages, tooLong } = layoutPages(text, canvasMeasure(ctx));
   const blobs = [];
