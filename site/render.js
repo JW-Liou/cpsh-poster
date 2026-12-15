@@ -83,6 +83,18 @@ export function wrapParagraph(text, maxWidth, measure) {
       cur = carry + unit;
       return;
     }
+    // Prefer breaking at the last space inside the line (a pause in the submission), as long as
+    // that doesn't leave a short first part on its own.
+    const sp = cur.search(/\s\S+$/u);
+    if (sp > 0) {
+      const head = cur.slice(0, sp).trimEnd();
+      const tail = cur.slice(sp).trimStart();
+      if (measure(head) >= maxWidth * 0.4 && measure(tail + unit) <= maxWidth) {
+        lines.push(head);
+        cur = tail + unit;
+        return;
+      }
+    }
     lines.push(cur.trimEnd());
     cur = unit.trimStart();
   };

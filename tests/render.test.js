@@ -145,3 +145,17 @@ test('pages are 4:5 portrait with the square template centred on template-colour
   assert.equal(f.background, '#f1efeb'); // the template's edge colour
   assert.equal(f.textCenterY, LAYOUT.centerY + 135);
 });
+
+// Submissions use a space as a pause ("下學期上家政課有福了 除了…"); the account's posts break the
+// line there instead of carrying the next character up onto the line.
+test('when a line overflows, it breaks at the last space instead of mid-phrase', () => {
+  const r = layoutPages('一二三四五六七八九 十十十十十十十十十十', measure);
+  assert.equal(r.pages[0].fontSize, 56);
+  assert.deepEqual(r.pages[0].lines, ['一二三四五六七八九', '十十十十十十十十十十']);
+});
+
+test('a space very early in the line does not leave a lonely first word', () => {
+  const r = layoutPages('好 ' + '一'.repeat(30), measure);
+  assert.ok(r.pages[0].lines[0].startsWith('好 一'), r.pages[0].lines[0]);
+  assertFits(r);
+});
