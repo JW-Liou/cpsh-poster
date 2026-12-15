@@ -114,13 +114,19 @@ function card(t) {
   // Every image of the post, side by side: swipe on a phone, ‹ › on a computer.
   const strip = el('div', { class: 'strip' }, el('img', { alt: '貼文預覽' }));
   const badge = el('span', { class: 'pages', hidden: true });
-  const go = (dir) => strip.scrollBy({ left: dir * strip.clientWidth, behavior: 'smooth' });
+  let goal = null; // the image an arrow is sliding to (clicks during the slide add up)
+  const go = (dir) => {
+    const from = goal ?? visiblePage(strip.scrollLeft, strip.clientWidth, pageCount);
+    goal = Math.min(pageCount - 1, Math.max(0, from + dir));
+    strip.scrollTo({ left: goal * strip.clientWidth, behavior: 'smooth' });
+  };
   const prev = el('button', { type: 'button', class: 'nav prev', 'aria-label': '上一張', hidden: true, onclick: () => go(-1) }, '‹');
   const next = el('button', { type: 'button', class: 'nav next', 'aria-label': '下一張', hidden: true, onclick: () => go(1) }, '›');
   const thumb = el('div', { class: 'thumb' }, strip, badge, prev, next);
   let pageCount = 1;
   const showPage = () => {
     const i = visiblePage(strip.scrollLeft, strip.clientWidth, pageCount);
+    if (goal !== null && Math.abs(strip.scrollLeft - goal * strip.clientWidth) < 2) goal = null;
     badge.textContent = `${i + 1}/${pageCount}`;
     prev.hidden = pageCount < 2 || i === 0;
     next.hidden = pageCount < 2 || i === pageCount - 1;
