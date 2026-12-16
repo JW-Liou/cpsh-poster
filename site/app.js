@@ -30,15 +30,36 @@ function el(tag, props = {}, ...children) {
 const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 const textOf = (t) => t.edited_text ?? t.original_text;
 
+const PREVIEW_CACHE_MAX = 60;
 function preview(text, fontSize = null) {
   const key = `${fontSize ?? 'auto'}|${text}`;
-  if (!previewCache.has(key)) {
-    previewCache.set(key, renderImages(text, { fontSize }).then(({ blobs, tooLong, pageCount, shrunk, usedFontSize }) => ({
-      urls: blobs.map((b) => URL.createObjectURL(b)), pageCount, tooLong, shrunk, usedFontSize,
-    })));
+  const hit = previewCache.get(key);
+  if (hit) {
+    previewCache.delete(key); // most recently used goes last
+    previewCache.set(key, hit);
+    return hit;
   }
-  return previewCache.get(key);
+  const job = renderImages(text, { fontSize }).then(({ blobs, tooLong, pageCount, shrunk, usedFontSize }) => ({
+    urls: blobs.map((b) => URL.createObjectURL(b)), pageCount, tooLong, shrunk, usedFontSize,
+  }));
+  previewCache.set(key, job);
+  // Free the oldest previews (editing makes a new one every few keystrokes).
+  while (previewCache.size > PREVIEW_CACHE_MAX) {
+    const [oldKey, old] = previewCache.entries().next().value;
+    previewCache.delete(oldKey);
+    old.then(({ urls }) => setTimeout(() => urls.forEach((u) => URL.revokeObjectURL(u)), 10000), () => {});
+  }
+  return job;
 }
+
+// Previews are drawn only for cards on (or near) the screen: 已發布 can hold a hundred posts.
+const lazyPaint = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    lazyPaint.unobserve(e.target);
+    e.target.paintPreview?.();
+  }
+}, { rootMargin: '400px 0px' });
 
 // ---------- routing ----------
 function show(view) {
@@ -107,6 +128,7 @@ function renderQueue() {
   const tab = TABS.find((t) => t.id === state.tab);
   const list = state.tells.filter(tab.match);
   $('empty').hidden = list.length > 0;
+  lazyPaint.disconnect(); // the old cards are gone
   $('grid').replaceChildren(...list.map(card));
 }
 
@@ -160,7 +182,8 @@ function card(t) {
       pub.textContent = tooLong ? '太長，請編輯' : (t.status === 'new' || t.status === 'skipped' ? '發布' : '重試');
     }
   });
-  paint(textOf(t));
+  thumb.paintPreview = () => paint(textOf(t));
+  lazyPaint.observe(thumb);
 
   const can = cardActions(t);
   if (t.status === 'published') {

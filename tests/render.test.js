@@ -331,3 +331,25 @@ test('a clause just too long for a line splits evenly, not with a 3-character ta
   assert.equal(lines.length, 2);
   assert.ok(lines[1].length >= 5, lines.join(' / '));
 });
+
+// Measuring text is the slow part in the browser (a long post took 0.5s on a computer and froze
+// phones): each piece of text is measured once per size, and each size is wrapped once.
+test('layout measures each piece of text at a given size only once', () => {
+  const text = '……教室之中，全力護住自己的同學無力的靠在殘破的建築上支持身體，他們的精神和智力都被這一堂課吞噬殆盡，然而精神抖擻的張○敏出現在同學面前，同學立刻強迫自己不再倚靠桌椅，堂堂正正站在張○敏面前，但是在嚴重拖堂的影響下，張○敏所承受的傷害被大大削弱，在尚容幫忙遞水的情況下張○敏的身體再次恢復，對張○敏來說，決定性的一擊“拖堂”只是其即興創作，結果同學們被秒，';
+  const seen = new Map();
+  const counting = (s, f) => {
+    const k = `${f}|${s}`;
+    seen.set(k, (seen.get(k) ?? 0) + 1);
+    return measure(s, f);
+  };
+  layoutPages(text, counting);
+  const repeated = [...seen.entries()].filter(([, n]) => n > 1);
+  assert.equal(repeated.length, 0, `measured more than once: ${repeated.slice(0, 3).map(([k, n]) => `${k} ×${n}`).join(', ')}`);
+});
+
+test('a post that clearly needs several pages is not laid out at every single-page size', () => {
+  const text = '……教室之中，全力護住自己的同學無力的靠在殘破的建築上支持身體，他們的精神和智力都被這一堂課吞噬殆盡，然而精神抖擻的張○敏出現在同學面前，同學立刻強迫自己不再倚靠桌椅，堂堂正正站在張○敏面前，但是在嚴重拖堂的影響下，張○敏所承受的傷害被大大削弱，在尚容幫忙遞水的情況下張○敏的身體再次恢復，對張○敏來說，決定性的一擊“拖堂”只是其即興創作，結果同學們被秒，';
+  const sizes = new Set();
+  layoutPages(text, (s, f) => { if (s.length > 2) sizes.add(f); return measure(s, f); });
+  assert.ok(sizes.size <= 2, `wrapped at ${[...sizes].join(', ')}px`);
+});

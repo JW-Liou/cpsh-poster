@@ -238,13 +238,33 @@ export function wrapParagraph(text, maxWidth, measure) {
  * @param {(s: string, fontSize: number) => number} measure
  * @returns {{pages: Array<{fontSize: number, lines: string[]}>, tooLong: boolean}}
  */
-export function layoutPages(text, measure, opts = LAYOUT, { fontSize = null } = {}) {
+export function layoutPages(text, rawMeasure, opts = LAYOUT, { fontSize = null } = {}) {
   const paragraphs = text.replace(/\r\n?/g, '\n').trim().split('\n');
   const boxH = opts.bottom - opts.top;
-  const wrapAll = (f) =>
-    paragraphs.map((p) => (p.trim() === '' ? [''] : wrapParagraph(p, opts.maxWidth, (s) => measure(s, f))));
+  // Measuring is the slow part in a browser: each piece of text is measured once per size,
+  // and each size is wrapped once.
+  const widths = new Map();
+  const measure = (s, f) => {
+    const k = `${f}|${s}`;
+    let w = widths.get(k);
+    if (w === undefined) widths.set(k, (w = rawMeasure(s, f)));
+    return w;
+  };
+  const wrapped = new Map();
+  const wrapAll = (f) => {
+    if (!wrapped.has(f)) {
+      wrapped.set(f, paragraphs.map((p) => (p.trim() === '' ? [''] : wrapParagraph(p, opts.maxWidth, (s) => measure(s, f)))));
+    }
+    return wrapped.get(f);
+  };
   const perPageAt = (f) => Math.max(1, Math.floor(boxH / (f * opts.lineHeight)));
+  // Text width scales with the font size, so one measurement per paragraph gives a quick lower
+  // bound on the lines needed at any size: sizes that can't fit one page are skipped unwrapped.
+  const natural = paragraphs.map((p) => measure(p.trim(), opts.maxFont));
+  const widthAt = (i, f) => (natural[i] * f) / opts.maxFont;
+  const minLines = (f) => natural.reduce((n, _, i) => n + Math.max(1, Math.ceil((widthAt(i, f) * 0.97) / opts.maxWidth)), 0);
   const onePage = (f) => {
+    if (minLines(f) > perPageAt(f)) return null;
     const lines = wrapAll(f).flat();
     return lines.length <= perPageAt(f) ? [{ fontSize: f, lines }] : null;
   };
@@ -270,6 +290,7 @@ export function layoutPages(text, measure, opts = LAYOUT, { fontSize = null } = 
     const single = paragraphs.length === 1 ? paragraphs[0].trim() : null;
     if (single) {
       for (let f = opts.oneLineMaxFont; f > opts.maxFont; f -= opts.step) {
+        if (widthAt(0, f) * 0.97 > opts.maxWidth) continue; // clearly too wide at this size
         if (measure(single, f) <= opts.maxWidth) return result([{ fontSize: f, lines: [single] }]);
       }
     }
@@ -393,18 +414,41 @@ function canvasMeasure(ctx) {
  * Renders every page of `text` to JPEG blobs (Instagram accepts JPEG only).
  * `fontSize` is the size chosen in the editor (null = automatic).
  */
-export async function renderImages(text, { fontSize = null } = {}) {
+export function renderImages(text, options = {}) {
+  // One post at a time on one shared canvas: a phone stays responsive between posts and never
+  // holds dozens of 1080×1350 canvases at once (that crashed the page). The queue moves on as
+  // soon as a post is drawn; its JPEGs encode in the background.
+  const drawn = renderQueue.then(() => drawNow(text, options));
+  renderQueue = drawn.catch(() => {});
+  return drawn.then(async ({ blobs, ...rest }) => ({ ...rest, blobs: await Promise.all(blobs) }));
+}
+let renderQueue = Promise.resolve();
+// A new task, so whatever is waiting (taps, scrolling, other work) runs first. setTimeout would
+// be throttled to 1s in background pages.
+const yieldToPage = () => new Promise((r) => {
+  const c = new MessageChannel();
+  c.port1.onmessage = () => r();
+  c.port2.postMessage(0);
+});
+let sharedCanvas;
+
+async function drawNow(text, { fontSize = null } = {}) {
   const { template } = await loadAssets(text);
-  const canvas = document.createElement('canvas');
+  await yieldToPage(); // let taps and scrolling through first
   const frame = pageFrame();
-  canvas.width = frame.width;
-  canvas.height = frame.height;
+  if (!sharedCanvas) {
+    sharedCanvas = document.createElement('canvas');
+    sharedCanvas.width = frame.width;
+    sharedCanvas.height = frame.height;
+  }
+  const canvas = sharedCanvas;
   const ctx = canvas.getContext('2d');
   const { pages, tooLong, shrunk } = layoutPages(text, canvasMeasure(ctx), LAYOUT, { fontSize });
-  const blobs = [];
-  for (const page of pages) {
+  // toBlob copies the canvas when called, so the next page can be drawn right away.
+  const blobs = pages.map((page) => {
     drawPage(ctx, template, page);
-    blobs.push(await new Promise((r) => canvas.toBlob(r, IMAGE_MIME, IMAGE_QUALITY)));
-  }
+    return new Promise((resolve, reject) => canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('圖片產生失敗'))), IMAGE_MIME, IMAGE_QUALITY));
+  });
   return { blobs, tooLong, shrunk, pageCount: pages.length, usedFontSize: pages[0]?.fontSize ?? null };
 }
