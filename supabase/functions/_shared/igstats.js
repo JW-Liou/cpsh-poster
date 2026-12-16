@@ -1,22 +1,25 @@
 // Instagram account statistics, read through the Make.com scenario's "統計" route:
-//   Custom webhook {action: "graph", path} → (filter action = graph) → Instagram for Business
-//   "Make an API Call" GET {{path}} → JSON "Create JSON"/"Transform to JSON" → Webhook response (the JSON).
+//   Custom webhook {action: "stats"} → (filter action = stats) → Get user insights (period day, total value)
+//   → Text aggregator → Get public user info → List posts (30) → Text aggregator → Webhook response:
+//   {"insights":{"reach":"…",…},"account":{"followers":"…","follows":"…","media":"…","username":"…"},
+//    "posts":[{"id":"…","t":"…","likes":"…","comments":"…","url":"…"},…]}
+// Every value arrives as a string, empty when IG gave none.
 // Plain JS (fetch injected) so Deno functions and Node tests share it.
 
 import { MakeError } from './make.js';
 
 /**
- * Ask the scenario for one Graph API GET path; returns the parsed Graph response body.
- * @param {{fetchFn: typeof fetch, webhookUrl: string, path: string, timeoutMs?: number}} p
+ * Ask the scenario's stats route for the account's numbers; returns the parsed reply.
+ * @param {{fetchFn: typeof fetch, webhookUrl: string, timeoutMs?: number}} p
  */
-export async function graphViaMake({ fetchFn, webhookUrl, path, timeoutMs = 60000 }) {
+export async function statsViaMake({ fetchFn, webhookUrl, timeoutMs = 60000 }) {
   const scrub = (m) => String(m).split(webhookUrl).join('(Make webhook)');
   let res;
   try {
     res = await fetchFn(webhookUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'graph', path }),
+      body: JSON.stringify({ action: 'stats' }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
@@ -32,40 +35,27 @@ export async function graphViaMake({ fetchFn, webhookUrl, path, timeoutMs = 6000
   return body;
 }
 
-const DAY_S = 86400;
-const MEDIA_FIELDS = 'id,timestamp,like_count,comments_count,permalink';
-const ACCOUNT_FIELDS = 'id,username,followers_count,follows_count,media_count';
-// Daily time series; IG keeps follower_count for the last 30 days only.
-const DAILY_METRICS = 'follower_count,reach';
-
-/** One Graph path for everything: the IG account behind the user's pages, its recent posts and 30 days of daily insights. */
-export function statsPath(now = Date.now()) {
-  const until = Math.floor(now / 1000 / DAY_S) * DAY_S; // midnight UTC today
-  const since = until - 30 * DAY_S;
-  const insights = `insights.metric(${DAILY_METRICS}).period(day).since(${since}).until(${until})`;
-  return `me/accounts?fields=instagram_business_account{${ACCOUNT_FIELDS},media.limit(50){${MEDIA_FIELDS}},${insights}}`;
+/** '' or anything not a number → null (unknown), never 0. */
+function num(v) {
+  if (v === '' || v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
 }
 
-/** The day (YYYY-MM-DD) a daily insight value counts: IG stamps it with the end of that day (Pacific time). */
-const insightDay = (endTime) => new Date(Date.parse(endTime) - DAY_S * 1000).toISOString().slice(0, 10);
-
-/** Flatten the statsPath() reply into what the site shows. */
+/** Turn the scenario's string-valued reply into what the site stores and shows. */
 export function normalizeIgStats(body) {
-  const acct = (body?.data ?? []).map((p) => p.instagram_business_account).find(Boolean);
-  if (!acct) throw new MakeError('找不到連到 Make 的 IG 商業帳號');
-  const daily = {};
-  for (const m of acct.insights?.data ?? []) {
-    if (!Array.isArray(m.values)) continue;
-    daily[m.name] = m.values.map((v) => ({ day: insightDay(v.end_time), value: Number(v.value) || 0 }));
-  }
+  const acct = body?.account;
+  if (!acct || typeof acct !== 'object') throw new MakeError('Make 的回覆裡沒有 IG 帳號資料');
+  const insights = {};
+  for (const [name, v] of Object.entries(body.insights ?? {})) insights[name] = num(v);
   return {
-    username: acct.username ?? null,
-    followers: acct.followers_count ?? null,
-    follows: acct.follows_count ?? null,
-    mediaCount: acct.media_count ?? null,
-    media: (acct.media?.data ?? []).map((m) => ({
-      id: m.id, timestamp: m.timestamp, likes: m.like_count ?? 0, comments: m.comments_count ?? 0, permalink: m.permalink ?? null,
+    username: acct.username || null,
+    followers: num(acct.followers),
+    follows: num(acct.follows),
+    mediaCount: num(acct.media),
+    insights,
+    media: (Array.isArray(body.posts) ? body.posts : []).map((p) => ({
+      id: p.id, timestamp: p.t, likes: num(p.likes) ?? 0, comments: num(p.comments) ?? 0, permalink: p.url || null,
     })),
-    daily,
   };
 }

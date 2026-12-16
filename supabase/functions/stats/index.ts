@@ -1,4 +1,4 @@
-import { graphViaMake, normalizeIgStats, statsPath } from '../_shared/igstats.js';
+import { normalizeIgStats, statsViaMake } from '../_shared/igstats.js';
 import { CORS, getSecret, getStatus, json, serviceClient, setStatus } from '../_shared/db.ts';
 
 // Each refresh costs a few Make operations: at most one every 20 minutes (daily cron + 更新 button).
@@ -21,7 +21,7 @@ Deno.serve(async (req) => {
   try {
     const webhookUrl = await getSecret(db, 'make_webhook_url');
     if (!webhookUrl) throw new Error('尚未設定 Make Webhook 網址');
-    const body = await graphViaMake({ fetchFn: fetch, webhookUrl, path: statsPath() });
+    const body = await statsViaMake({ fetchFn: fetch, webhookUrl });
     const stats = normalizeIgStats(body);
     const { error } = await db.from('ig_stats').upsert({
       day: taipeiDay(Date.now()),

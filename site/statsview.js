@@ -150,7 +150,7 @@ function igSection(snaps, status, onRefresh) {
   const when = latest ? `更新時間：${new Date(latest.fetched_at).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : '還沒有 IG 數據';
   const head = el('div', { class: 'stats-head' }, el('span', { class: 'hint' }, when), btn);
   const err = status?.last_stats_error ? el('p', { class: 'bad' }, `上次更新失敗：${status.last_stats_error}`) : null;
-  if (!latest) return section('Instagram', head, err, el('p', { class: 'hint' }, '按「更新 IG 數據」抓第一次；之後每天晚上 23:55 會自動記錄一次。'));
+  if (!latest) return section('Instagram', head, err, el('p', { class: 'hint' }, '按「更新 IG 數據」抓第一次；之後每天下午 3:50 會自動記錄一次。'));
 
   const d = latest.data;
   const body = [head, err, el('div', { class: 'tiles' },
@@ -158,16 +158,26 @@ function igSection(snaps, status, onRefresh) {
     tile('追蹤中', fmtNum(d.follows)),
     tile('貼文', fmtNum(d.mediaCount)))];
 
-  const series = (name) => d.daily?.[name] ?? [];
-  const daySeries = (name, label) => {
-    const pts = series(name);
-    if (!pts.length) return [el('h3', {}, label), el('p', { class: 'hint' }, 'IG 未提供')];
-    const total = pts.reduce((a, p) => a + p.value, 0);
-    return [el('h3', {}, `${label}（近 ${pts.length} 天共 ${fmtNum(total)}）`),
-      barChart(pts.map((p) => ({ label: shortDay(p.day), tip: shortDay(p.day), values: [p.value] })),
-        [{ name: label, color: COLORS.received }], { labelEvery: 7 })];
-  };
-  body.push(...daySeries('follower_count', '每天新增粉絲'), ...daySeries('reach', '每天觸及人數'));
+  // IG's own totals as the Make module reports them (period: day; IG splits days on US Pacific time).
+  const ins = d.insights ?? {};
+  const known = (v) => v != null;
+  if (Object.values(ins).some(known)) {
+    body.push(el('h3', {}, 'IG 近期統計'), el('div', { class: 'tiles' },
+      tile('觸及人數', fmtNum(ins.reach)),
+      tile('有互動的帳號', fmtNum(ins.accounts_engaged)),
+      tile('總互動', fmtNum(ins.total_interactions))),
+    el('table', { class: 'nums' },
+      el('thead', {}, el('tr', {}, el('th', {}), el('th', {}, '讚'), el('th', {}, '留言'), el('th', {}, '收藏'), el('th', {}, '分享'))),
+      el('tbody', {}, el('tr', {}, el('th', {}, '次數'), ...['likes', 'comments', 'saves', 'shares'].map((k) => el('td', {}, fmtNum(ins[k])))))));
+  }
+
+  // Reach per day, from our own daily snapshots.
+  const reach = snaps.filter((s) => known(s.data?.insights?.reach)).map((s) => ({ day: s.day, value: s.data.insights.reach }));
+  if (reach.length >= 2) {
+    body.push(el('h3', {}, '每次記錄的觸及人數'),
+      barChart(reach.slice(-30).map((p) => ({ label: shortDay(p.day), tip: shortDay(p.day), values: [p.value] })),
+        [{ name: '觸及人數', color: COLORS.received }], { labelEvery: 7 }));
+  }
 
   const history = followerSeries(snaps);
   body.push(el('h3', {}, '粉絲數變化'), history.length >= 2
@@ -183,7 +193,7 @@ function igSection(snaps, status, onRefresh) {
         el('td', {}, fmtNum(m.likes)), el('td', {}, fmtNum(m.comments)),
         el('td', {}, m.permalink ? el('a', { href: m.permalink, target: '_blank', rel: 'noopener' }, '看貼文') : ''))))));
   }
-  body.push(el('p', { class: 'hint' }, 'IG 只提供人數，看不到是誰追蹤；每天新增粉絲只保留最近 30 天，所以我們每天另外記一次粉絲數。'));
+  body.push(el('p', { class: 'hint' }, 'IG 只提供人數，看不到是誰追蹤。粉絲數和觸及每天下午自動記錄一次，記得越久圖越完整。'));
   return section('Instagram', ...body);
 }
 
