@@ -16,6 +16,7 @@
   <h1>CPSH 投稿</h1>
   <nav id="topnav" hidden>
     <button id="fetchBtn" type="button">抓新投稿</button>
+    <a href="#stats" id="statsLink">數據</a>
     <a href="#settings" id="settingsLink">設定</a>
     <a href="#queue" id="queueLink" hidden>回列表</a>
     <button id="logoutBtn" type="button" class="ghost">登出</button>
@@ -38,6 +39,10 @@
     <div id="tabs" role="tablist"></div>
     <div id="grid"></div>
     <p id="empty" class="empty" hidden>這裡目前沒有投稿</p>
+  </section>
+
+  <section id="view-stats" hidden>
+    <div id="statsRoot"></div>
   </section>
 
   <section id="view-settings" hidden>

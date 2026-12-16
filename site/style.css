@@ -56,3 +56,30 @@ label { display: grid; gap: 4px; margin: 0 0 12px; }
 .size-btns { display: flex; gap: 8px; margin-top: 6px; }
 .size-btns button { flex: 1; min-width: 44px; padding: 0 8px; }
 .size-label { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* 數據 page */
+:root { --series-1: #257de0; --series-2: #f47230; }
+.stats-panel { max-width: 760px; }
+.stats-panel h3 { margin: 20px 0 6px; font-size: 15px; }
+.stats-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.tile { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.tile-label, .tile-sub { color: var(--muted); font-size: 13px; }
+.tile-value { font-size: clamp(20px, 6vw, 26px); white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
+table.nums { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+table.nums th, table.nums td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+table.nums th:first-child { text-align: left; font-weight: 600; }
+table.nums thead th { color: var(--muted); font-weight: 400; font-size: 13px; }
+.chart-wrap { display: grid; gap: 4px; }
+.chart-box { position: relative; }
+.chart { display: block; width: 100%; height: auto; overflow: visible; }
+.chart .axis { stroke: var(--line); stroke-width: 1; }
+.chart .tick { fill: var(--muted); font-size: 16px; }
+.chart .hit { fill: transparent; }
+.chart .cell:hover .hit, .chart .cell:focus .hit { fill: rgba(0,0,0,.05); }
+.chart .cell:focus { outline: none; }
+.chart .line { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; }
+.chart .dot { fill: var(--series-1); stroke: var(--card); stroke-width: 2; }
+.legend { display: flex; gap: 14px; font-size: 13px; color: var(--ink); }
+.legend i, .tip i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.tip { position: absolute; top: 0; transform: translateX(-50%); padding: 6px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font-size: 13px; white-space: nowrap; pointer-events: none; box-shadow: 0 2px 8px rgba(0,0,0,.08); }

@@ -1,6 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { renderImages } from './render.js';
+import { renderStats } from './statsview.js';
 import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl, nextFontSize, visiblePage } from './logic.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -63,18 +64,20 @@ const lazyPaint = new IntersectionObserver((entries) => {
 
 // ---------- routing ----------
 function show(view) {
-  for (const v of ['login', 'queue', 'settings']) $(`view-${v}`).hidden = v !== view;
+  for (const v of ['login', 'queue', 'settings', 'stats']) $(`view-${v}`).hidden = v !== view;
   $('topnav').hidden = view === 'login';
   $('settingsLink').hidden = view === 'settings';
-  $('queueLink').hidden = view !== 'settings';
+  $('statsLink').hidden = view === 'stats';
+  $('queueLink').hidden = view === 'queue';
   $('fetchBtn').hidden = view !== 'queue';
 }
 
 async function route() {
   if (!state.session) return show('login');
-  const view = location.hash === '#settings' ? 'settings' : 'queue';
+  const view = { '#settings': 'settings', '#stats': 'stats' }[location.hash] ?? 'queue';
   show(view);
   if (view === 'settings') await loadSettings();
+  else if (view === 'stats') await renderStats(sb, $('statsRoot'));
   else await loadQueue();
 }
 
@@ -371,7 +374,7 @@ sb.auth.onAuthStateChange((_event, session) => {
   if (changed) route();
 });
 window.addEventListener('hashchange', route);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && state.session && location.hash !== '#settings') loadQueue(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.session && !['#settings', '#stats'].includes(location.hash)) loadQueue(); });
 const { data: { session } } = await sb.auth.getSession();
 state.session = session;
 route();
