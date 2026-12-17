@@ -78,3 +78,65 @@ test('the image in view is the one the strip is scrolled to (nearest, clamped)',
   assert.equal(visiblePage(-20, 300, 5), 0);
   assert.equal(visiblePage(100, 0, 5), 0); // not laid out yet
 });
+
+import { cardKey, syncChildren } from '../site/logic.js';
+const row = (over = {}) => ({
+  id: 7, status: 'new', original_text: 'hi', edited_text: null, font_size: null, error: null,
+  published_at: null, ig_permalink: null, updated_at: '2026-12-17T08:00:00Z', ...over,
+});
+test('a reloaded row that did not change keeps its card', () => {
+  assert.equal(cardKey(row()), cardKey({ ...row() }));
+});
+test('a row that changed gets a new card', () => {
+  for (const over of [{ status: 'published' }, { edited_text: 'x' }, { font_size: 48 }, { updated_at: '2026-12-17T09:00:00Z' }, { error: 'boom' }]) {
+    assert.notEqual(cardKey(row(over)), cardKey(row()), JSON.stringify(over));
+  }
+});
+test('a publishing card that goes stale gets a new card (its button turns into 重試)', () => {
+  const t = row({ status: 'publishing', updated_at: '2026-12-17T08:00:00Z' });
+  const at = (min) => Date.parse('2026-12-17T08:00:00Z') + min * 60_000;
+  assert.equal(cardKey(t, at(1)), cardKey(t, at(2)));
+  assert.notEqual(cardKey(t, at(1)), cardKey(t, at(6)));
+});
+
+// A tiny stand-in for a DOM parent that records every move.
+function fakeParent(kids) {
+  const p = {
+    kids: [...kids], ops: [],
+    get firstChild() { return p.kids[0] ?? null; },
+    insertBefore(n, ref) {
+      p.ops.push(['insert', n.name]);
+      const i = p.kids.indexOf(n);
+      if (i >= 0) p.kids.splice(i, 1);
+      const at = ref ? p.kids.indexOf(ref) : p.kids.length;
+      p.kids.splice(at, 0, n);
+    },
+    removeChild(n) { p.ops.push(['remove', n.name]); p.kids.splice(p.kids.indexOf(n), 1); },
+  };
+  for (const k of kids) Object.defineProperty(k, 'nextSibling', { get: () => p.kids[p.kids.indexOf(k) + 1] ?? null });
+  return p;
+}
+const node = (name) => ({ name });
+test('syncChildren leaves cards already in place alone (an open editor keeps focus)', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(node);
+  const p = fakeParent([a, b, c]);
+  const removed = syncChildren(p, [a, b, c]);
+  assert.deepEqual(p.ops, []);
+  assert.deepEqual(removed, []);
+});
+test('syncChildren removes a published card without moving the others', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(node);
+  const p = fakeParent([a, b, c]);
+  const removed = syncChildren(p, [b, c]);
+  assert.deepEqual(p.kids.map((k) => k.name), ['b', 'c']);
+  assert.deepEqual(removed.map((k) => k.name), ['a']);
+  assert.ok(!p.ops.some(([op, n]) => op === 'insert' && n === 'b'), 'b was not moved');
+});
+test('syncChildren puts new and changed cards in order', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(node);
+  const d = node('d');
+  const p = fakeParent([a, b, c]);
+  Object.defineProperty(d, 'nextSibling', { get: () => p.kids[p.kids.indexOf(d) + 1] ?? null });
+  syncChildren(p, [d, a, c]);
+  assert.deepEqual(p.kids.map((k) => k.name), ['d', 'a', 'c']);
+});

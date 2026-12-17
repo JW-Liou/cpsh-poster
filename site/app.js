@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { renderImages } from './render.js';
 import { renderStats } from './statsview.js';
-import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl, nextFontSize, visiblePage } from './logic.js';
+import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl, nextFontSize, visiblePage, cardKey, syncChildren } from './logic.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
@@ -14,7 +14,9 @@ const TABS = [
   { id: 'failed', label: '失敗', match: (t) => t.status === 'failed' },
 ];
 
-const state = { session: null, tells: [], tab: 'queue', status: null, editing: new Set() };
+const state = { session: null, tells: [], tab: 'queue', status: null };
+// tell id -> {key, node}: a reload keeps every card whose row did not change, open editors included.
+const cards = new Map();
 const previewCache = new Map(); // size|text -> Promise<{urls, pageCount, tooLong, shrunk, usedFontSize}>
 
 // ---------- helpers ----------
@@ -58,6 +60,7 @@ const lazyPaint = new IntersectionObserver((entries) => {
   for (const e of entries) {
     if (!e.isIntersecting) continue;
     lazyPaint.unobserve(e.target);
+    e.target.painted = true;
     e.target.paintPreview?.();
   }
 }, { rootMargin: '400px 0px' });
@@ -131,9 +134,27 @@ function renderQueue() {
   const tab = TABS.find((t) => t.id === state.tab);
   const list = state.tells.filter(tab.match);
   $('empty').hidden = list.length > 0;
-  lazyPaint.disconnect(); // the old cards are gone
-  $('grid').replaceChildren(...list.map(card));
+  const now = Date.now();
+  const nodes = list.map((t) => {
+    const key = cardKey(t, now);
+    let c = cards.get(t.id);
+    if (!c || c.key !== key) {
+      c = { key, node: card(t) };
+      cards.set(t.id, c);
+    }
+    return c.node;
+  });
+  for (const gone of syncChildren($('grid'), nodes)) lazyPaint.unobserve(gone.querySelector('.thumb'));
+  for (const n of nodes) {
+    const thumb = n.querySelector('.thumb');
+    if (!thumb.painted) lazyPaint.observe(thumb); // e.g. a card back from another tab
+  }
+  const ids = new Set(state.tells.map((t) => t.id));
+  for (const id of cards.keys()) if (!ids.has(id)) cards.delete(id);
 }
+
+/** Rebuild one card on the next render (closes its editor). */
+const redraw = (id) => { cards.delete(id); renderQueue(); };
 
 function card(t) {
   // Every image of the post, side by side: swipe on a phone, ‹ › on a computer.
@@ -186,7 +207,6 @@ function card(t) {
     }
   });
   thumb.paintPreview = () => paint(textOf(t));
-  lazyPaint.observe(thumb);
 
   const can = cardActions(t);
   if (t.status === 'published') {
@@ -206,8 +226,8 @@ function card(t) {
 
   const editor = () => node.querySelector('.editor textarea');
   if (can.edit) actions.append(el('button', { type: 'button', class: 'ghost', onclick: () => openEditor() }, '編輯'));
-  if (can.skip === 'skip') actions.append(el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { status: 'skipped' })) }, '略過'));
-  if (can.skip === 'restore') actions.append(el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { status: 'new' })) }, '還原'));
+  if (can.skip === 'skip') actions.append(el('button', { type: 'button', class: 'ghost', onclick: () => act(t.id, () => updateTell(t.id, { status: 'skipped' })) }, '略過'));
+  if (can.skip === 'restore') actions.append(el('button', { type: 'button', class: 'ghost', onclick: () => act(t.id, () => updateTell(t.id, { status: 'new' })) }, '還原'));
   const pubBtn = el('button', {
     type: 'button', 'data-act': 'publish', disabled: can.publish === 'busy',
     onclick: () => publishTell(t, pubBtn, note, editor()?.value, editor() ? draftSize : undefined),
@@ -232,13 +252,13 @@ function card(t) {
     const hint = el('p', { class: 'hint' }, '按 Enter 換行；按兩次 Enter 會空一行。沒有手動換行的地方，會自動在標點或詞語之間換行。');
     const save = el('button', {
       type: 'button',
-      onclick: () => act(async () => {
+      onclick: () => act(t.id, async () => {
         if (ta.value.trim() === '') throw new Error('內容不能是空的');
         await updateTell(t.id, { edited_text: ta.value === t.original_text ? null : ta.value, font_size: draftSize });
       }),
     }, '儲存');
-    const reset = el('button', { type: 'button', class: 'ghost', onclick: () => act(() => updateTell(t.id, { edited_text: null, font_size: null })) }, '還原原文');
-    const cancel = el('button', { type: 'button', class: 'ghost', onclick: () => renderQueue() }, '取消');
+    const reset = el('button', { type: 'button', class: 'ghost', onclick: () => act(t.id, () => updateTell(t.id, { edited_text: null, font_size: null })) }, '還原原文');
+    const cancel = el('button', { type: 'button', class: 'ghost', onclick: () => redraw(t.id) }, '取消');
     node.insertBefore(el('div', { class: 'editor' }, ta, hint, sizeRow, el('div', { class: 'actions' }, save, reset, cancel)), meta);
     repaint();
     ta.focus();
@@ -252,10 +272,10 @@ function sizeText(chosen, used, shrunk) {
   return shrunk ? `${used}px（${chosen}px 放不下，已縮小）` : `${used}px`;
 }
 
-async function act(fn) {
+async function act(id, fn) {
   let failure = null;
   try { await fn(); } catch (e) { failure = e; }
-  renderQueue();
+  redraw(id);
   if (failure) alertInline(`操作失敗：${failure.message}`);
 }
 

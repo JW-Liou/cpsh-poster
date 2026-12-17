@@ -20,6 +20,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # Pages lets browsers keep each file 10 minutes. Stamp this deploy's version on every script
+      # and stylesheet, so a phone never runs a new app.js against an old cached logic.js.
+      - name: Stamp file versions
+        run: |
+          v="${GITHUB_SHA::8}"
+          sed -i "s#src=\"app.js\"#src=\"app.js?v=$v\"#; s#href=\"style.css\"#href=\"style.css?v=$v\"#" site/index.html
+          sed -i -E "s#(from '\./[A-Za-z0-9_-]+\.js)'#\1?v=$v'#g" site/*.js
+          grep -q "app.js?v=$v" site/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

@@ -59,3 +59,33 @@ export function visiblePage(scrollLeft, width, count) {
   if (!(width > 0)) return 0;
   return Math.min(count - 1, Math.max(0, Math.round(scrollLeft / width)));
 }
+
+/**
+ * Everything a card shows about its row. Same key after a reload → the card on screen is kept as is,
+ * so an editor open on it (its text, cursor and the phone keyboard) survives another post being published.
+ */
+export function cardKey(t, now = Date.now()) {
+  return JSON.stringify([t.status, t.updated_at, t.original_text, t.edited_text, t.font_size, t.error,
+    t.published_at, t.ig_permalink, isStalePublishing(t, now)]);
+}
+
+/**
+ * Make `parent`'s children exactly `nodes`, touching only what differs: a node already in place is
+ * never moved (moving a focused textarea would blur it). Returns the nodes taken out.
+ */
+export function syncChildren(parent, nodes) {
+  // Take out what is no longer wanted first, so the cards after it stay where they are.
+  const wanted = new Set(nodes);
+  const removed = [];
+  for (let cur = parent.firstChild; cur;) {
+    const next = cur.nextSibling;
+    if (!wanted.has(cur)) { parent.removeChild(cur); removed.push(cur); }
+    cur = next;
+  }
+  let cur = parent.firstChild;
+  for (const n of nodes) {
+    if (cur === n) { cur = cur.nextSibling; continue; }
+    parent.insertBefore(n, cur);
+  }
+  return removed;
+}
