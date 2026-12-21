@@ -1,7 +1,14 @@
-// Instagram API with Instagram Login: publish single images or carousels, refresh long-lived tokens.
+// Instagram API (Instagram login or unified/Facebook login): publish single images or carousels, refresh long-lived tokens.
 // Plain JS (fetch injected) so Deno functions and Node tests share it.
 
 export const IG_API = 'https://graph.instagram.com';
+export const FB_API = 'https://graph.facebook.com';
+
+// Instagram-login tokens (IG…) live on graph.instagram.com and expire after 60 days.
+// Tokens from "API setup with unified login" (Facebook system-user tokens, EAA…) live on
+// graph.facebook.com and never expire. Same /{ig-user-id}/media endpoints on both.
+export const apiBase = (token) => (String(token).startsWith('IG') ? IG_API : FB_API);
+export const tokenExpires = (token) => String(token).startsWith('IG');
 
 export class IgError extends Error {
   /** @param {'container'|'status'|'publish'|'permalink'|'refresh'} step */
@@ -18,11 +25,12 @@ async function call(fetchFn, ctx, step, method, path, params) {
   const qs = new URLSearchParams({ ...params, access_token: ctx.token });
   const scrub = (m) => String(m).split(ctx.token).join('***');
   const signal = AbortSignal.timeout(ctx.requestTimeoutMs);
+  const host = apiBase(ctx.token);
   let res;
   try {
     res = method === 'GET'
-      ? await fetchFn(`${IG_API}${path}?${qs}`, { signal })
-      : await fetchFn(`${IG_API}${path}`, {
+      ? await fetchFn(`${host}${path}?${qs}`, { signal })
+      : await fetchFn(`${host}${path}`, {
         method,
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: qs.toString(),

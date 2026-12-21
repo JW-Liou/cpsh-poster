@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { publishImages, refreshIgToken, IgError, IG_API } from '../supabase/functions/_shared/ig.js';
+import { publishImages, refreshIgToken, IgError, IG_API, apiBase, tokenExpires } from '../supabase/functions/_shared/ig.js';
 
 // Fake Graph API: `routes` maps "METHOD path" (path without host/query) to a list of responses served in order.
 function fakeIg(routes) {
@@ -162,4 +162,27 @@ test('the access token never appears in error messages', async () => {
   await assert.rejects(publishImages({ ...base, token: 'SECRET123', fetchFn: leakyStatus, imageUrls: ['u'] }),
     (e) => e.step === 'status' && !e.message.includes('SECRET123'));
   await assert.rejects(refreshIgToken(leaky, 'SECRET123'), (e) => e.step === 'refresh' && !e.message.includes('SECRET123'));
+});
+
+test('Instagram-login tokens use graph.instagram.com; Facebook/system-user tokens use graph.facebook.com', () => {
+  assert.equal(apiBase('IGAAabc'), 'https://graph.instagram.com');
+  assert.equal(apiBase('EAAabc'), 'https://graph.facebook.com');
+});
+
+test('publishing with a Facebook system-user token goes to graph.facebook.com', async () => {
+  const { fetchFn: inner } = fakeIg({
+    'POST /123/media': [ok({ id: 'c1' })],
+    'GET /c1': [ok({ status_code: 'FINISHED' })],
+    'POST /123/media_publish': [ok({ id: 'm1' })],
+    'GET /m1': [ok({ permalink: 'p' })],
+  });
+  const hosts = [];
+  const fetchFn = (url, init) => { hosts.push(new URL(url).host); return inner(url, init); };
+  await publishImages({ ...base, token: 'EAAsys', fetchFn, imageUrls: ['u'] });
+  assert.deepEqual([...new Set(hosts)], ['graph.facebook.com']);
+});
+
+test('only Instagram-login tokens expire and need the weekly refresh', () => {
+  assert.equal(tokenExpires('IGAAabc'), true);
+  assert.equal(tokenExpires('EAAabc'), false);
 });

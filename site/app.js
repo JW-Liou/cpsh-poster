@@ -337,7 +337,7 @@ async function loadSettings() {
   const exp = state.status?.ig_token_expires_at;
   const viaMake = set.has('make_webhook_url');
   $('igExpiry').replaceChildren(
-    viaMake ? '目前透過 Make.com 發文' : exp ? `IG 授權有效到 ${new Date(exp).toLocaleDateString('zh-TW')}（系統每週自動更新）` : 'IG 授權到期日：尚未取得（設定後隔天會自動取得）',
+    viaMake ? '目前透過 Make.com 發文' : exp ? `IG 授權有效到 ${new Date(exp).toLocaleDateString('zh-TW')}（系統每週自動更新）` : 'IG 授權：Meta 系統用戶權杖不會過期（若是 Instagram 登入的權杖，隔天會顯示到期日）',
     state.status?.ig_refresh_error ? el('span', { class: 'bad' }, ` · 自動更新失敗：${state.status.ig_refresh_error}`) : '',
     state.status?.last_fetch_error ? el('span', { class: 'bad' }, ` · Tellonym 抓取錯誤：${state.status.last_fetch_error}`) : '',
   );

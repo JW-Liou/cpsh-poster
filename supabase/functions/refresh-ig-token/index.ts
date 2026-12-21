@@ -1,4 +1,4 @@
-import { refreshIgToken } from '../_shared/ig.js';
+import { refreshIgToken, tokenExpires } from '../_shared/ig.js';
 import { CORS, getSecret, getStatus, json, serviceClient, setSecretValue, setStatus } from '../_shared/db.ts';
 
 const DAY = 86_400_000;
@@ -9,6 +9,7 @@ Deno.serve(async (req) => {
   const db = serviceClient();
   const token = await getSecret(db, 'ig_access_token');
   if (!token) return json({ skipped: 'no_token' });
+  if (!tokenExpires(token)) return json({ skipped: 'never_expires' });
 
   const s = await getStatus(db);
   const refreshedAt = s.ig_token_refreshed_at ? Date.parse(s.ig_token_refreshed_at) : 0;
