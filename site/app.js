@@ -2,6 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { renderImages } from './render.js';
 import { renderStats } from './statsview.js';
+import { flagTells } from './rules.js';
 import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl, nextFontSize, visiblePage, cardKey, syncChildren } from './logic.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -14,7 +15,14 @@ const TABS = [
   { id: 'failed', label: '失敗', match: (t) => t.status === 'failed' },
 ];
 
-const state = { session: null, tells: [], tab: 'queue', status: null };
+const state = { session: null, tells: [], tab: 'queue', status: null, flags: new Map(), check: 'all' };
+// Sub-filter of 待處理 by the free 板規 check (rules.js). Nothing is skipped automatically.
+const CHECKS = [
+  { id: 'all', label: '全部', match: () => true },
+  { id: 'ok', label: '看起來沒問題', match: (t) => !state.flags.get(t.id)?.length },
+  { id: 'flagged', label: '⚠ 疑似不符板規', match: (t) => state.flags.get(t.id)?.length > 0 },
+];
+const STATUS_NAME = { new: '待處理', publishing: '發布中', published: '已發布', skipped: '已略過', failed: '失敗' };
 // tell id -> {key, node}: a reload keeps every card whose row did not change, open editors included.
 const cards = new Map();
 const previewCache = new Map(); // size|text -> Promise<{urls, pageCount, tooLong, shrunk, usedFontSize}>
@@ -120,26 +128,41 @@ function renderStatusLine() {
 
 function renderTabs() {
   $('tabs').replaceChildren(...TABS.map((tab) => {
-    const n = state.tells.filter(tab.match).length;
+    const list = state.tells.filter(tab.match);
+    const flagged = tab.id === 'queue' ? list.filter(CHECKS[2].match).length : 0;
     return el('button', {
       type: 'button', role: 'tab', 'aria-selected': String(tab.id === state.tab),
       onclick: () => { state.tab = tab.id; renderQueue(); },
-    }, `${tab.label} ${n}`);
+    }, `${tab.label} ${list.length}`, flagged ? el('span', { class: 'warn-count' }, ` ⚠${flagged}`) : null);
   }));
+}
+
+function renderChecks(list) {
+  const box = $('checks');
+  box.hidden = state.tab !== 'queue';
+  if (box.hidden) return;
+  box.replaceChildren(...CHECKS.map((c) => el('button', {
+    type: 'button', class: c.id === 'flagged' ? 'flag-chip' : '', 'aria-pressed': String(c.id === state.check),
+    onclick: () => { state.check = c.id; renderQueue(); },
+  }, `${c.label} ${list.filter(c.match).length}`)));
 }
 
 function renderQueue() {
   renderStatusLine();
+  state.flags = flagTells(state.tells);
   renderTabs();
   const tab = TABS.find((t) => t.id === state.tab);
-  const list = state.tells.filter(tab.match);
+  let list = state.tells.filter(tab.match);
+  renderChecks(list);
+  if (tab.id === 'queue') list = list.filter(CHECKS.find((c) => c.id === state.check).match);
   $('empty').hidden = list.length > 0;
   const now = Date.now();
   const nodes = list.map((t) => {
-    const key = cardKey(t, now);
+    const flags = tab.id === 'queue' ? state.flags.get(t.id) ?? [] : [];
+    const key = cardKey(t, now) + JSON.stringify(flags);
     let c = cards.get(t.id);
     if (!c || c.key !== key) {
-      c = { key, node: card(t) };
+      c = { key, node: card(t, flags) };
       cards.set(t.id, c);
     }
     return c.node;
@@ -156,7 +179,21 @@ function renderQueue() {
 /** Rebuild one card on the next render (closes its editor). */
 const redraw = (id) => { cards.delete(id); renderQueue(); };
 
-function card(t) {
+/** The warning box on a card: which 板規 the free check thinks the post breaks, and why. */
+function flagBox(flags) {
+  const items = flags.map((f) => {
+    let why = f.hits.join('、');
+    if (f.dupOf != null) {
+      const o = state.tells.find((x) => x.id === f.dupOf);
+      why = `和 ${fmtTime(o?.received_at)} 的投稿幾乎一樣（${STATUS_NAME[o?.status] ?? '?'}）`;
+    }
+    return el('li', {}, el('b', {}, f.rule), ` ${f.label}：${why}`);
+  });
+  return el('div', { class: 'flags', role: 'note' },
+    el('div', { class: 'flags-title' }, '⚠ 疑似不符板規（電腦初篩，請你判斷）'), el('ul', {}, ...items));
+}
+
+function card(t, flags = []) {
   // Every image of the post, side by side: swipe on a phone, ‹ › on a computer.
   const strip = el('div', { class: 'strip' }, el('img', { alt: '貼文預覽' }));
   const badge = el('span', { class: 'pages', hidden: true });
@@ -186,7 +223,7 @@ function card(t) {
     t.font_size != null ? el('span', {}, `字 ${t.font_size}px`) : null);
   const note = el('div', { class: 'note' });
   const actions = el('div', { class: 'actions' });
-  const node = el('article', { class: 'card' }, thumb, meta, note, actions);
+  const node = el('article', { class: flags.length ? 'card flagged' : 'card' }, thumb, flags.length ? flagBox(flags) : null, meta, note, actions);
 
   let draftSize; // the editor's chosen size while it is open (null = automatic)
   let shown = { usedFontSize: null, shrunk: false };
@@ -201,7 +238,7 @@ function card(t) {
     showPage();
     node.dataset.tooLong = tooLong ? '1' : '';
     const pub = actions.querySelector('[data-act="publish"]');
-    if (pub && pub.textContent !== '發布中…') {
+    if (pub && pub.textContent !== '發布中…' && !pub.dataset.confirm) {
       pub.disabled = tooLong;
       pub.textContent = tooLong ? '太長，請編輯' : (t.status === 'new' || t.status === 'skipped' ? '發布' : '重試');
     }
@@ -230,7 +267,17 @@ function card(t) {
   if (can.skip === 'restore') actions.append(el('button', { type: 'button', class: 'ghost', onclick: () => act(t.id, () => updateTell(t.id, { status: 'new' })) }, '還原'));
   const pubBtn = el('button', {
     type: 'button', 'data-act': 'publish', disabled: can.publish === 'busy',
-    onclick: () => publishTell(t, pubBtn, note, editor()?.value, editor() ? draftSize : undefined),
+    onclick: () => {
+      // A flagged post takes a second press, so a warning is never published by accident.
+      if (flags.length && !pubBtn.dataset.confirm) {
+        pubBtn.dataset.confirm = '1';
+        pubBtn.textContent = '確定仍要發布';
+        note.replaceChildren(el('span', { class: 'warn' }, '這篇被標記為疑似不符板規，確定要發布就再按一次。'));
+        return;
+      }
+      delete pubBtn.dataset.confirm;
+      publishTell(t, pubBtn, note, editor()?.value, editor() ? draftSize : undefined);
+    },
   }, { publish: '發布', retry: '重試', busy: '發布中…' }[can.publish]);
   actions.append(pubBtn);
 

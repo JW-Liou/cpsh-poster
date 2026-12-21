@@ -1,4 +1,4 @@
-:root { --bg: #efeeea; --ink: #1c1c1c; --muted: #6b6a66; --card: #fff; --line: #d6d4cd; --accent: #111; --bad: #b3261e; --good: #2e7d32; }
+:root { --bg: #efeeea; --ink: #1c1c1c; --muted: #6b6a66; --card: #fff; --line: #d6d4cd; --accent: #111; --bad: #b3261e; --good: #2e7d32; --warn: #9a4a00; --warn-bg: #fff4e5; --warn-line: #f0a640; }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif; }
@@ -24,6 +24,20 @@ label { display: grid; gap: 4px; margin: 0 0 12px; }
 #tabs { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 12px; }
 #tabs button { flex: none; background: transparent; color: var(--ink); border-color: var(--line); }
 #tabs button[aria-selected="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+#tabs .warn-count { color: var(--warn); font-weight: 700; }
+#tabs button[aria-selected="true"] .warn-count { color: #ffd08a; }
+/* 待處理 split by the free 板規 check */
+.checks { display: flex; gap: 6px; overflow-x: auto; margin: -4px 0 12px; }
+.checks button { flex: none; min-height: 36px; padding: 0 12px; border-radius: 99px; font-size: 14px; background: transparent; color: var(--ink); border-color: var(--line); }
+.checks button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.checks button.flag-chip { color: var(--warn); border-color: var(--warn-line); }
+.checks button.flag-chip[aria-pressed="true"] { background: var(--warn); color: #fff; border-color: var(--warn); }
+.card.flagged { border: 2px solid var(--warn-line); }
+.flags { margin: 0; padding: 8px 12px; background: var(--warn-bg); color: var(--warn); font-size: 14px; border-top: 1px solid var(--warn-line); }
+.flags-title { font-weight: 700; }
+.flags ul { margin: 4px 0 0; padding-left: 18px; }
+.flags li { overflow-wrap: anywhere; }
+.warn { color: var(--warn); font-weight: 600; }
 #grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 @media (min-width: 720px) { #grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
