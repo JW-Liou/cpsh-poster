@@ -11,7 +11,7 @@ export const apiBase = (token) => (String(token).startsWith('IG') ? IG_API : FB_
 export const tokenExpires = (token) => String(token).startsWith('IG');
 
 export class IgError extends Error {
-  /** @param {'container'|'status'|'publish'|'permalink'|'refresh'} step */
+  /** @param {'container'|'status'|'publish'|'permalink'|'refresh'|'stats'} step */
   constructor(step, message) {
     super(message);
     this.name = 'IgError';
@@ -46,6 +46,11 @@ async function call(fetchFn, ctx, step, method, path, params) {
     throw new IgError(step, scrub(json?.error?.message ?? `IG HTTP ${res.status}`));
   }
   return json;
+}
+
+/** One read-only GET against the IG API (host picked from the token, token scrubbed from errors). */
+export function igGet(fetchFn, token, path, params = {}, { step = 'stats', requestTimeoutMs = 20000 } = {}) {
+  return call(fetchFn, { token, requestTimeoutMs }, step, 'GET', path, params);
 }
 
 /**

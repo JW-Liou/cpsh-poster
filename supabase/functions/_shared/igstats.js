@@ -1,61 +1,46 @@
-// Instagram account statistics, read through the Make.com scenario's "統計" route:
-//   Custom webhook {action: "stats"} → (filter action = stats) → Get user insights (period day, total value)
-//   → Text aggregator → Get public user info → List posts (30) → Text aggregator → Webhook response:
-//   {"insights":{"reach":"…",…},"account":{"followers":"…","follows":"…","media":"…","username":"…"},
-//    "posts":[{"id":"…","t":"…","likes":"…","comments":"…","url":"…"},…]}
-// Every value arrives as a string, empty when IG gave none.
+// Instagram account statistics, read straight from the IG API with the same token used for publishing.
+// Account info and the latest 30 posts are required; insights need an extra permission, so a refusal
+// there is kept as insightsError instead of failing the whole refresh.
 // Plain JS (fetch injected) so Deno functions and Node tests share it.
 
-import { MakeError } from './make.js';
+import { igGet } from './ig.js';
 
-/**
- * Ask the scenario's stats route for the account's numbers; returns the parsed reply.
- * @param {{fetchFn: typeof fetch, webhookUrl: string, timeoutMs?: number}} p
- */
-export async function statsViaMake({ fetchFn, webhookUrl, timeoutMs = 60000 }) {
-  const scrub = (m) => String(m).split(webhookUrl).join('(Make webhook)');
-  let res;
-  try {
-    res = await fetchFn(webhookUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'stats' }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (e) {
-    throw new MakeError(`連不上 Make：${scrub(e?.message ?? e)}`);
-  }
-  const text = await res.text().catch(() => '');
-  if (!res.ok) throw new MakeError(`Make 回報錯誤 HTTP ${res.status}：${scrub(text).slice(0, 300)}`);
-  let body;
-  try { body = JSON.parse(text); } catch {
-    throw new MakeError('Make 沒有回傳數據（情境裡的統計路線還沒設定好）');
-  }
-  if (body?.error) throw new MakeError(`IG 回報錯誤：${scrub(body.error.message ?? JSON.stringify(body.error))}`);
-  return body;
-}
+export const INSIGHT_METRICS = ['reach', 'accounts_engaged', 'total_interactions', 'likes', 'comments', 'saves', 'shares'];
 
-/** '' or anything not a number → null (unknown), never 0. */
+/** Missing or non-numeric → null (unknown), never 0. */
 function num(v) {
   if (v === '' || v == null) return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 }
 
-/** Turn the scenario's string-valued reply into what the site stores and shows. */
-export function normalizeIgStats(body) {
-  const acct = body?.account;
-  if (!acct || typeof acct !== 'object') throw new MakeError('Make 的回覆裡沒有 IG 帳號資料');
+/**
+ * @param {{fetchFn: typeof fetch, igUserId: string, token: string}} p
+ * @returns {Promise<{username: string|null, followers: number|null, follows: number|null, mediaCount: number|null,
+ *   insights: Record<string, number|null>, media: {id: string, timestamp: string, likes: number, comments: number, permalink: string|null}[],
+ *   insightsError: string|null}>}
+ */
+export async function statsFromIg({ fetchFn, igUserId, token }) {
+  const get = (path, params) => igGet(fetchFn, token, path, params);
+  const [account, media, insightsResult] = await Promise.all([
+    get(`/${igUserId}`, { fields: 'username,followers_count,follows_count,media_count' }),
+    get(`/${igUserId}/media`, { fields: 'id,timestamp,like_count,comments_count,permalink', limit: '30' }),
+    get(`/${igUserId}/insights`, { metric: INSIGHT_METRICS.join(','), period: 'day', metric_type: 'total_value' })
+      .then((r) => ({ r }), (e) => ({ e })),
+  ]);
+
   const insights = {};
-  for (const [name, v] of Object.entries(body.insights ?? {})) insights[name] = num(v);
+  for (const m of insightsResult.r?.data ?? []) insights[m.name] = num(m.total_value?.value);
+
   return {
-    username: acct.username || null,
-    followers: num(acct.followers),
-    follows: num(acct.follows),
-    mediaCount: num(acct.media),
+    username: account?.username || null,
+    followers: num(account?.followers_count),
+    follows: num(account?.follows_count),
+    mediaCount: num(account?.media_count),
     insights,
-    media: (Array.isArray(body.posts) ? body.posts : []).map((p) => ({
-      id: p.id, timestamp: p.t, likes: num(p.likes) ?? 0, comments: num(p.comments) ?? 0, permalink: p.url || null,
+    media: (Array.isArray(media?.data) ? media.data : []).map((p) => ({
+      id: p.id, timestamp: p.timestamp, likes: num(p.like_count) ?? 0, comments: num(p.comments_count) ?? 0, permalink: p.permalink || null,
     })),
+    insightsError: insightsResult.e ? String(insightsResult.e.message ?? insightsResult.e) : null,
   };
 }

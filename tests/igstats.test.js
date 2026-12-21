@@ -1,80 +1,91 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { statsViaMake, normalizeIgStats } from '../supabase/functions/_shared/igstats.js';
+import { statsFromIg, INSIGHT_METRICS } from '../supabase/functions/_shared/igstats.js';
 
-const HOOK = 'https://hook.eu1.make.com/secret-xyz789';
-const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-function fake(respond) {
+const res = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+// Fake Graph API keyed by "path" (no host/query); records host + query of every call.
+function fakeGraph(routes) {
   const calls = [];
-  return {
-    calls,
-    fetchFn: async (url, init = {}) => { calls.push({ url, ...init, body: JSON.parse(init.body) }); return respond(); },
+  const fetchFn = async (url) => {
+    const u = new URL(url);
+    calls.push({ host: u.host, path: u.pathname, query: Object.fromEntries(u.searchParams) });
+    const r = routes[u.pathname];
+    if (!r) throw new Error(`unexpected call ${u.pathname}`);
+    if (r === 'throw') throw new TypeError(`error sending request for url (${url})`);
+    return typeof r === 'function' ? r() : res(r);
   };
+  return { fetchFn, calls };
 }
 
-test('statsViaMake asks the scenario for stats and returns its JSON', async () => {
-  const { fetchFn, calls } = fake(() => json({ insights: {}, account: {}, posts: [] }));
-  const body = await statsViaMake({ fetchFn, webhookUrl: HOOK });
-  assert.deepEqual(body, { insights: {}, account: {}, posts: [] });
-  assert.equal(calls[0].method, 'POST');
-  assert.deepEqual(calls[0].body, { action: 'stats' });
-  assert.ok(calls[0].signal);
-});
+const ACCOUNT = { username: 'cpsh_1992_', followers_count: 2812, follows_count: 3, media_count: 6650, id: '178' };
+const INSIGHTS = { data: [
+  { name: 'reach', period: 'day', total_value: { value: 133475 } },
+  { name: 'total_interactions', period: 'day', total_value: { value: 2210 } },
+  { name: 'shares', period: 'day', total_value: {} },
+] };
+const MEDIA = { data: [
+  { id: '1792', timestamp: '2026-12-16T13:41:05+0000', like_count: 30, comments_count: 2, permalink: 'https://www.instagram.com/p/x/' },
+  { id: '1791', timestamp: '2026-12-15T10:00:00+0000' },
+] };
+const base = { igUserId: '178', token: 'EAAsys' };
 
-test('statsViaMake: a reply that is not JSON means the stats route is missing', async () => {
-  const { fetchFn } = fake(() => new Response('Accepted', { status: 200 }));
-  await assert.rejects(statsViaMake({ fetchFn, webhookUrl: HOOK }), /統計路線/);
-});
-
-test('statsViaMake reports an error the scenario sends back', async () => {
-  const { fetchFn } = fake(() => json({ error: { message: '(#100) bad metric' } }));
-  await assert.rejects(statsViaMake({ fetchFn, webhookUrl: HOOK }), /bad metric/);
-});
-
-test('statsViaMake never puts the webhook URL in an error', async () => {
-  const { fetchFn } = fake(() => new Response(`boom at ${HOOK}`, { status: 500 }));
-  await assert.rejects(statsViaMake({ fetchFn, webhookUrl: HOOK }), (e) => {
-    assert.ok(!e.message.includes('secret-xyz789'), e.message);
-    return true;
+test('statsFromIg reads account, insights and the latest 30 posts straight from IG', async () => {
+  const { fetchFn, calls } = fakeGraph({ '/178': ACCOUNT, '/178/insights': INSIGHTS, '/178/media': MEDIA });
+  const s = await statsFromIg({ ...base, fetchFn });
+  assert.deepEqual(s, {
+    username: 'cpsh_1992_', followers: 2812, follows: 3, mediaCount: 6650,
+    insights: { reach: 133475, total_interactions: 2210, shares: null },
+    media: [
+      { id: '1792', timestamp: '2026-12-16T13:41:05+0000', likes: 30, comments: 2, permalink: 'https://www.instagram.com/p/x/' },
+      { id: '1791', timestamp: '2026-12-15T10:00:00+0000', likes: 0, comments: 0, permalink: null },
+    ],
+    insightsError: null,
   });
+  assert.deepEqual([...new Set(calls.map((c) => c.host))], ['graph.facebook.com']);
+  const q = Object.fromEntries(calls.map((c) => [c.path, c.query]));
+  assert.equal(q['/178'].fields, 'username,followers_count,follows_count,media_count');
+  assert.equal(q['/178/insights'].metric, INSIGHT_METRICS.join(','));
+  assert.equal(q['/178/insights'].period, 'day');
+  assert.equal(q['/178/insights'].metric_type, 'total_value');
+  assert.equal(q['/178/media'].limit, '30');
+  assert.equal(q['/178/media'].fields, 'id,timestamp,like_count,comments_count,permalink');
+  assert.equal(q['/178'].access_token, 'EAAsys');
 });
 
-// What the scenario's Webhook response builds from its text aggregators: every value is a string.
-const REPLY = {
-  insights: { reach: '133475', total_interactions: '2210', accounts_engaged: '1500', likes: '1800', comments: '120', saves: '40', shares: '250', follows_and_unfollows: '' },
-  account: { followers: '2811', follows: '3', media: '6607', username: 'cpsh_1992_' },
-  posts: [
-    { id: '1792', t: '2026-12-16T13:41:05.000Z', likes: '30', comments: '2', url: 'https://www.instagram.com/p/DhAu8BaiF2l/' },
-    { id: '1791', t: '2026-12-15T10:00:00.000Z', likes: '', comments: '0', url: '' },
-  ],
-};
-
-test('normalizeIgStats turns the scenario reply into numbers', () => {
-  const s = normalizeIgStats(REPLY);
-  assert.equal(s.username, 'cpsh_1992_');
-  assert.equal(s.followers, 2811);
-  assert.equal(s.follows, 3);
-  assert.equal(s.mediaCount, 6607);
-  assert.deepEqual(s.insights, {
-    reach: 133475, total_interactions: 2210, accounts_engaged: 1500, likes: 1800, comments: 120, saves: 40, shares: 250, follows_and_unfollows: null,
+test('statsFromIg: when insights are refused, account and posts are still saved and the reason kept', async () => {
+  const { fetchFn } = fakeGraph({
+    '/178': ACCOUNT,
+    '/178/insights': () => res({ error: { message: '(#10) Application does not have permission for this action' } }, 400),
+    '/178/media': MEDIA,
   });
-  assert.deepEqual(s.media[0], { id: '1792', timestamp: '2026-12-16T13:41:05.000Z', likes: 30, comments: 2, permalink: 'https://www.instagram.com/p/DhAu8BaiF2l/' });
-  assert.deepEqual(s.media[1], { id: '1791', timestamp: '2026-12-15T10:00:00.000Z', likes: 0, comments: 0, permalink: null });
-});
-
-test('normalizeIgStats: an empty value is unknown, not zero', () => {
-  const s = normalizeIgStats({ insights: { reach: '' }, account: { followers: '', username: 'u' }, posts: [] });
-  assert.equal(s.followers, null);
-  assert.equal(s.insights.reach, null);
-});
-
-test('normalizeIgStats: a reply without the account part is an error', () => {
-  assert.throws(() => normalizeIgStats({ insights: {}, posts: [] }), /IG 帳號/);
-  assert.throws(() => normalizeIgStats(null), /IG 帳號/);
-});
-
-test('normalizeIgStats: missing insights or posts give empty results', () => {
-  const s = normalizeIgStats({ account: { followers: '5', username: 'u' } });
+  const s = await statsFromIg({ ...base, fetchFn });
+  assert.equal(s.followers, 2812);
+  assert.equal(s.media.length, 2);
   assert.deepEqual(s.insights, {});
+  assert.match(s.insightsError, /permission/);
+});
+
+test('statsFromIg: if the account itself cannot be read, the whole refresh fails', async () => {
+  const { fetchFn } = fakeGraph({
+    '/178': () => res({ error: { message: 'Invalid OAuth access token' } }, 400),
+    '/178/insights': INSIGHTS, '/178/media': MEDIA,
+  });
+  await assert.rejects(statsFromIg({ ...base, fetchFn }), /Invalid OAuth/);
+});
+
+test('statsFromIg never puts the token in an error', async () => {
+  const { fetchFn } = fakeGraph({ '/178': 'throw', '/178/insights': 'throw', '/178/media': 'throw' });
+  await assert.rejects(statsFromIg({ ...base, token: 'EAASECRET9', fetchFn }), (e) => !e.message.includes('EAASECRET9'));
+  const partial = fakeGraph({ '/178': ACCOUNT, '/178/insights': 'throw', '/178/media': MEDIA });
+  const s = await statsFromIg({ ...base, token: 'EAASECRET9', fetchFn: partial.fetchFn });
+  assert.ok(!s.insightsError.includes('EAASECRET9'));
+});
+
+test('statsFromIg: a missing count is unknown (null), not zero', async () => {
+  const { fetchFn } = fakeGraph({ '/178': { username: 'u' }, '/178/insights': { data: [] }, '/178/media': {} });
+  const s = await statsFromIg({ ...base, fetchFn });
+  assert.equal(s.followers, null);
+  assert.equal(s.mediaCount, null);
   assert.deepEqual(s.media, []);
 });

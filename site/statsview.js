@@ -149,7 +149,7 @@ function igSection(snaps, status, onRefresh) {
   const btn = el('button', { type: 'button', class: 'ghost', onclick: onRefresh }, '更新 IG 數據');
   const when = latest ? `更新時間：${new Date(latest.fetched_at).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : '還沒有 IG 數據';
   const head = el('div', { class: 'stats-head' }, el('span', { class: 'hint' }, when), btn);
-  const err = status?.last_stats_error ? el('p', { class: 'bad' }, `上次更新失敗：${status.last_stats_error}`) : null;
+  const err = status?.last_stats_error ? el('p', { class: 'bad' }, `上次更新的問題：${status.last_stats_error}`) : null;
   if (!latest) return section('Instagram', head, err, el('p', { class: 'hint' }, '按「更新 IG 數據」抓第一次；之後每天下午 3:50 會自動記錄一次。'));
 
   const d = latest.data;
@@ -158,7 +158,7 @@ function igSection(snaps, status, onRefresh) {
     tile('追蹤中', fmtNum(d.follows)),
     tile('貼文', fmtNum(d.mediaCount)))];
 
-  // IG's own totals as the Make module reports them (period: day; IG splits days on US Pacific time).
+  // IG's own totals from the insights API (period: day; IG splits days on US Pacific time).
   const ins = d.insights ?? {};
   const known = (v) => v != null;
   if (Object.values(ins).some(known)) {
