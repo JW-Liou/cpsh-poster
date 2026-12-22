@@ -10,6 +10,13 @@ export function imagePath(tellId, stamp, index) {
   return `${tellId}/${stamp}-${index + 1}.jpg`;
 }
 
+/** The latest rows plus every row still waiting, as one list: newest first, rows without a date last. */
+export function mergeTells(recent, waiting) {
+  const byId = new Map([...recent, ...waiting].map((t) => [t.id, t]));
+  const time = (t) => (t.received_at ? Date.parse(t.received_at) : -Infinity);
+  return [...byId.values()].sort((a, b) => (time(a) === time(b) ? 0 : time(b) - time(a)));
+}
+
 /** The text that will actually be posted: an open editor wins over saved text. Null when blank. */
 export function textToPublish(tell, editorValue) {
   const text = editorValue ?? tell.edited_text ?? tell.original_text ?? '';

@@ -88,3 +88,51 @@ test('flagTells: checks the edited text, so masking a name clears the flag', () 
   const flags = flagTells([tell(1, '王小明同學很吵', { edited_text: '王X明同學很吵' })]);
   assert.deepEqual(flags.get(1), []);
 });
+
+// ---- tuned on real submissions (examples below are made up) ----
+test('4-1: more spellings, without flagging ordinary words', () => {
+  for (const s of ['你他媽在說什麼啦', '真的是傻逼一個', '這什麼弱智問題']) assert.ok(rules(s).includes('4-1'), s);
+  assert.ok(!rules('他媽媽今天來學校送便當').includes('4-1'));
+});
+
+test('4-2: sexual content about students is marked serious', () => {
+  const serious = (s) => checkText(s).some((f) => f.rule === '4-2' && f.serious);
+  assert.ok(serious('聽說高一學妹在教室打火包'));
+  assert.ok(serious('那個被插的女生是哪班的'));
+  assert.ok(!serious('廁所地上有保險套'));
+  assert.ok(rules('廁所地上有保險套').includes('4-2'));
+  assert.ok(!rules('學妹跳舞好可愛').includes('4-2'));
+});
+
+test('4-7: offering or asking for footage of students, and IG handles', () => {
+  assert.ok(rules('有人想要那兩個學弟妹的影片嗎').includes('4-7'));
+  assert.ok(rules('ab_cd12有女朋友嗎').includes('4-7'));
+  assert.ok(!rules('老師上課一直放影片').includes('4-7'));
+  assert.ok(!rules('看 https://example.com/?a=x_y_z').includes('4-7')); // part of a link, not a handle
+});
+
+test('4-8: short school names count too', () => {
+  assert.ok(rules('竹中排球也就那樣').includes('4-8'));
+  assert.ok(rules('附中的都很爛').includes('4-8'));
+  assert.ok(!rules('我朋友讀竹中').includes('4-8'));
+});
+
+test('4-9: looking for people to game with', () => {
+  assert.ok(rules('有人要跟我去打pubg嗎').includes('4-9'));
+  assert.ok(!rules('有人要打掃教室嗎').includes('4-9'));
+});
+
+test('7-1: names without a title, classes followed by 的 or a name; grades are not names', () => {
+  for (const s of ['我是陳大文', '林小美長得很像明星', '105周xx好可愛', '202的那個女生']) assert.ok(rules(s).includes('7-1'), s);
+  for (const s of ['高一的老師人很好', '高二的學姊好漂亮', '曾經在這裡讀書', '康輔社是不是在招人', '林同學可以小聲一點嗎', '花了200元買飲料']) assert.ok(!rules(s).includes('7-1'), s);
+});
+
+test('flagTells: a slightly longer resend of the same text is a repeat', () => {
+  const flags = flagTells([tell(1, '在教室吃泡麵不用問嗎'), tell(2, '在教室吃泡麵不用問嗎是不是')]);
+  assert.equal(flags.get(2)[0].dupOf, 1);
+});
+
+test('flagTells: posts of only symbols are not repeats of each other', () => {
+  const flags = flagTells([tell(1, '???'), tell(2, '😂😂')]);
+  assert.deepEqual(flags.get(2).map((f) => f.rule), ['4-5']);
+});

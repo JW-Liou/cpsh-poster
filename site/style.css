@@ -34,6 +34,8 @@ label { display: grid; gap: 4px; margin: 0 0 12px; }
 .checks button.flag-chip[aria-pressed="true"] { background: var(--warn); color: #fff; border-color: var(--warn); }
 .card.flagged { border: 2px solid var(--warn-line); }
 .flags { margin: 0; padding: 8px 12px; background: var(--warn-bg); color: var(--warn); font-size: 14px; border-top: 1px solid var(--warn-line); }
+.card.serious { border-color: var(--bad); }
+.flags.serious { background: #fdecea; color: var(--bad); border-top-color: var(--bad); }
 .flags-title { font-weight: 700; }
 .flags ul { margin: 4px 0 0; padding-left: 18px; }
 .flags li { overflow-wrap: anywhere; }

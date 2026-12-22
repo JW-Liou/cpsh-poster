@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IMAGE_MIME, imagePath, textToPublish, isStalePublishing, cardActions, isMakeWebhookUrl } from '../site/logic.js';
+import { IMAGE_MIME, imagePath, textToPublish, isStalePublishing, cardActions, isMakeWebhookUrl, mergeTells } from '../site/logic.js';
 
 const T0 = Date.parse('2026-12-14T12:00:00Z');
 const tell = (over = {}) => ({ id: 7, status: 'new', original_text: '原文', edited_text: null, updated_at: '2026-12-14T12:00:00Z', ...over });
@@ -139,4 +139,12 @@ test('syncChildren puts new and changed cards in order', () => {
   Object.defineProperty(d, 'nextSibling', { get: () => p.kids[p.kids.indexOf(d) + 1] ?? null });
   syncChildren(p, [d, a, c]);
   assert.deepEqual(p.kids.map((k) => k.name), ['d', 'a', 'c']);
+});
+
+test('mergeTells: one list, newest first, no row twice, old waiting posts kept', () => {
+  const a = { id: 3, received_at: '2026-12-20T00:00:00Z' };
+  const b = { id: 2, received_at: '2026-12-19T00:00:00Z' };
+  const old = { id: 1, received_at: '2026-01-01T00:00:00Z' };
+  const undated = { id: 9, received_at: null };
+  assert.deepEqual(mergeTells([a, b], [old, undated, b]).map((t) => t.id), [3, 2, 1, 9]);
 });

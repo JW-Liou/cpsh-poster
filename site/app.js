@@ -3,7 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { renderImages } from './render.js';
 import { renderStats } from './statsview.js';
 import { flagTells } from './rules.js';
-import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl, nextFontSize, visiblePage, cardKey, syncChildren } from './logic.js';
+import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl, nextFontSize, visiblePage, cardKey, syncChildren, mergeTells } from './logic.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
@@ -98,16 +98,22 @@ async function loadStatus() {
   state.status = data;
 }
 
+const RECENT_MAX = 500;
 async function loadQueue() {
-  const [{ data, error }] = await Promise.all([
-    sb.from('tells').select('*').order('received_at', { ascending: false, nullsFirst: false }).limit(500),
+  // Finished posts: the latest 500. Posts still waiting for a decision: all, however old.
+  const latest = () => sb.from('tells').select('*').order('received_at', { ascending: false, nullsFirst: false });
+  const [recent, waiting] = await Promise.all([
+    latest().limit(RECENT_MAX),
+    latest().in('status', ['new', 'publishing', 'failed']).limit(1000),
     loadStatus(),
   ]);
+  const error = recent.error ?? waiting.error;
   if (error) {
     $('statusLine').replaceChildren(el('span', { class: 'bad' }, `讀取失敗：${error.message}`));
     return;
   }
-  state.tells = data;
+  state.tells = mergeTells(recent.data, waiting.data);
+  state.more = recent.data.length === RECENT_MAX; // older 已發布／已略過 are not loaded
   renderQueue();
 }
 
@@ -133,7 +139,7 @@ function renderTabs() {
     return el('button', {
       type: 'button', role: 'tab', 'aria-selected': String(tab.id === state.tab),
       onclick: () => { state.tab = tab.id; renderQueue(); },
-    }, `${tab.label} ${list.length}`, flagged ? el('span', { class: 'warn-count' }, ` ⚠${flagged}`) : null);
+    }, `${tab.label} ${list.length}${state.more && ['published', 'skipped'].includes(tab.id) ? '+' : ''}`, flagged ? el('span', { class: 'warn-count' }, ` ⚠${flagged}`) : null);
   }));
 }
 
@@ -158,7 +164,7 @@ function renderQueue() {
   $('empty').hidden = list.length > 0;
   const now = Date.now();
   const nodes = list.map((t) => {
-    const flags = tab.id === 'queue' ? state.flags.get(t.id) ?? [] : [];
+    const flags = t.status === 'published' ? [] : state.flags.get(t.id) ?? []; // 已略過 and 失敗 can still be published
     const key = cardKey(t, now) + JSON.stringify(flags);
     let c = cards.get(t.id);
     if (!c || c.key !== key) {
@@ -189,8 +195,9 @@ function flagBox(flags) {
     }
     return el('li', {}, el('b', {}, f.rule), ` ${f.label}：${why}`);
   });
-  return el('div', { class: 'flags', role: 'note' },
-    el('div', { class: 'flags-title' }, '⚠ 疑似不符板規（電腦初篩，請你判斷）'), el('ul', {}, ...items));
+  const serious = flags.some((f) => f.serious);
+  return el('div', { class: serious ? 'flags serious' : 'flags', role: 'note' },
+    el('div', { class: 'flags-title' }, serious ? '⛔ 涉及學生的性相關內容，建議不要發布' : '⚠ 疑似不符板規（電腦初篩，請你判斷）'), el('ul', {}, ...items));
 }
 
 function card(t, flags = []) {
@@ -223,7 +230,7 @@ function card(t, flags = []) {
     t.font_size != null ? el('span', {}, `字 ${t.font_size}px`) : null);
   const note = el('div', { class: 'note' });
   const actions = el('div', { class: 'actions' });
-  const node = el('article', { class: flags.length ? 'card flagged' : 'card' }, thumb, flags.length ? flagBox(flags) : null, meta, note, actions);
+  const node = el('article', { class: `card${flags.length ? ' flagged' : ''}${flags.some((f) => f.serious) ? ' serious' : ''}` }, thumb, flags.length ? flagBox(flags) : null, meta, note, actions);
 
   let draftSize; // the editor's chosen size while it is open (null = automatic)
   let shown = { usedFontSize: null, shrunk: false };
