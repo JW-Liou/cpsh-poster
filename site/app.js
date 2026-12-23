@@ -467,6 +467,13 @@ for (const form of document.querySelectorAll('form.secret')) {
 }
 
 // ---------- top bar ----------
+// The title goes home from anywhere: 待處理, unfiltered, at the top. Open editors are kept.
+$('homeLink').addEventListener('click', () => {
+  state.tab = 'queue';
+  state.check = 'all';
+  if (state.session && !$('view-queue').hidden) renderQueue(); // already on the list: no page change follows
+  window.scrollTo(0, 0);
+});
 $('fetchBtn').addEventListener('click', async () => {
   const btn = $('fetchBtn');
   btn.disabled = true;
