@@ -11,7 +11,7 @@ button { min-height: 44px; padding: 0 16px; border: 1px solid var(--accent); bor
 button.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #4b7bec; outline-offset: 2px; }
-input, textarea { width: 100%; font: inherit; font-size: 16px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+input, textarea, select { width: 100%; font: inherit; font-size: 16px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
 label { display: grid; gap: 4px; margin: 0 0 12px; }
 .panel { max-width: 520px; margin: 24px auto; padding: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
 .panel h2 { margin-top: 0; }
@@ -66,6 +66,10 @@ label { display: grid; gap: 4px; margin: 0 0 12px; }
 .secret label { margin: 0 0 12px; }
 .secret button { margin-bottom: 12px; }
 .state { font-size: 13px; }
+.temp-list { list-style: none; margin: 0; padding: 0; }
+.temp-list li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.temp-list li.over b { color: var(--muted); text-decoration: line-through; }
+.temp-btns { display: flex; gap: 8px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
 .size-row { margin: 8px 0; }

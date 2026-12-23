@@ -115,18 +115,39 @@ function similar(a, b) {
   return common / (a.g.size + b.g.size - common) >= 0.8;
 }
 
+// 第6條 臨時板規: words the editor adds in 設定, each set with an end date.
+/** What was typed in the box → the separate words (split on 、 commas and spaces). */
+export const parseWords = (input) => [...new Set(input.split(/[\s、,，;；]+/).filter(Boolean))];
+
+/** The words of every temporary rule still in force. */
+export const activeWords = (rows, now = Date.now()) =>
+  [...new Set(rows.filter((r) => Date.parse(r.expires_at) > now).flatMap((r) => r.words))];
+
+/** New end date after adding `days`: counted from the current end, or from now if it is already over. */
+export const extendedExpiry = (expiresAt, days, now = Date.now()) =>
+  new Date(Math.max(Date.parse(expiresAt), now) + days * 86_400_000).toISOString();
+
+function hasWord(text, word) {
+  if (text.toLowerCase().includes(word.toLowerCase())) return true;
+  const n = normalize(word); // also finds 校.慶 for 校慶; a word holding an emoji must match as typed
+  return n === word.toLowerCase() && normalize(text).includes(n);
+}
+
 /**
  * Flags for every tell (edited text wins over the original, so masking a name clears its flag).
  * A submission that repeats an earlier one (第9條: 勿再次投稿相同內容) also gets `dupOf`: the earlier tell's id.
+ * `tempWords`: the words of the temporary rules in force (第6條).
  * @returns {Map<any, {rule: string, label: string, hits: string[], dupOf?: any}[]>}
  */
-export function flagTells(tells) {
+export function flagTells(tells, tempWords = []) {
   const flags = new Map();
   const seen = [];
   const ordered = [...tells].sort((x, y) => String(x.received_at ?? '').localeCompare(String(y.received_at ?? '')) || (x.id > y.id ? 1 : -1));
   for (const t of ordered) {
     const text = t.edited_text ?? t.original_text ?? '';
     const list = checkText(text);
+    const temp = tempWords.filter((w) => hasWord(text, w));
+    if (temp.length) list.unshift({ rule: '第6條', label: '臨時板規', hits: temp });
     const me = { id: t.id, n: normalize(text) };
     me.g = bigrams(me.n);
     const earlier = seen.find((o) => similar(me, o));

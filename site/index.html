@@ -48,6 +48,25 @@
 
   <section id="view-settings" hidden>
     <div class="panel">
+      <h2>臨時板規（第 6 條）</h2>
+      <p class="hint">某件事鬧太大時，填入相關的詞。期限內提到這些詞的投稿會留在待處理並加上標記，要不要發仍由你決定。</p>
+      <form id="tempForm">
+        <label>關鍵字（可填多個，用頓號或空格分開）
+          <input id="tempWords" type="text" autocomplete="off" maxlength="200" required></label>
+        <label>期限
+          <select id="tempDays">
+            <option value="3">3 天</option>
+            <option value="7" selected>1 週</option>
+            <option value="14">2 週</option>
+            <option value="30">30 天</option>
+          </select></label>
+        <button type="submit">加入</button>
+      </form>
+      <p id="tempMsg" class="msg" role="status"></p>
+      <ul id="tempList" class="temp-list"></ul>
+      <p id="tempEmpty" class="hint">目前沒有臨時板規</p>
+    </div>
+    <div class="panel">
       <h2>連線設定</h2>
       <p class="hint">貼上後按「儲存」。為了安全，存好的值不會再顯示出來，只會顯示「已設定 ✓」。設定教學在 GitHub repo 的 docs/setup-guide.md。</p>
       <form class="secret" data-key="tellonym_token">

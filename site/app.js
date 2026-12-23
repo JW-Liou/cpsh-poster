@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { renderImages } from './render.js';
 import { renderStats } from './statsview.js';
-import { flagTells } from './rules.js';
+import { flagTells, parseWords, activeWords, extendedExpiry } from './rules.js';
 import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl, nextFontSize, visiblePage, cardKey, syncChildren, mergeTells } from './logic.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -15,7 +15,7 @@ const TABS = [
   { id: 'failed', label: '失敗', match: (t) => t.status === 'failed' },
 ];
 
-const state = { session: null, tells: [], tab: 'queue', status: null, flags: new Map(), check: 'all' };
+const state = { session: null, tells: [], tab: 'queue', status: null, flags: new Map(), check: 'all', tempRules: [] };
 // Sub-filter of 待處理 by the free 板規 check (rules.js). Nothing is skipped automatically.
 const CHECKS = [
   { id: 'all', label: '全部', match: () => true },
@@ -98,13 +98,21 @@ async function loadStatus() {
   state.status = data;
 }
 
+/** Loads the temporary rules; returns the error, if any, so the list still shows without them. */
+async function loadTempRules() {
+  const { data, error } = await sb.from('temp_rules').select('*').order('expires_at', { ascending: false });
+  if (!error) state.tempRules = data;
+  return error;
+}
+
 const RECENT_MAX = 500;
 async function loadQueue() {
   // Finished posts: the latest 500. Posts still waiting for a decision: all, however old.
   const latest = () => sb.from('tells').select('*').order('received_at', { ascending: false, nullsFirst: false });
-  const [recent, waiting] = await Promise.all([
+  const [recent, waiting, tempError] = await Promise.all([
     latest().limit(RECENT_MAX),
     latest().in('status', ['new', 'publishing', 'failed']).limit(1000),
+    loadTempRules(),
     loadStatus(),
   ]);
   const error = recent.error ?? waiting.error;
@@ -115,6 +123,7 @@ async function loadQueue() {
   state.tells = mergeTells(recent.data, waiting.data);
   state.more = recent.data.length === RECENT_MAX; // older 已發布／已略過 are not loaded
   renderQueue();
+  if (tempError) alertInline(`臨時板規讀取失敗，這次沒有檢查：${tempError.message}`);
 }
 
 async function updateTell(id, patch) {
@@ -155,7 +164,7 @@ function renderChecks(list) {
 
 function renderQueue() {
   renderStatusLine();
-  state.flags = flagTells(state.tells);
+  state.flags = flagTells(state.tells, activeWords(state.tempRules));
   renderTabs();
   const tab = TABS.find((t) => t.id === state.tab);
   let list = state.tells.filter(tab.match);
@@ -381,7 +390,9 @@ async function publishTell(t, btn, note, editorValue, editorSize) {
 
 // ---------- settings ----------
 async function loadSettings() {
-  const [{ data: keys }] = await Promise.all([sb.rpc('secret_keys_set'), loadStatus()]);
+  const [{ data: keys }, tempError] = await Promise.all([sb.rpc('secret_keys_set'), loadTempRules(), loadStatus()]);
+  renderTempRules();
+  if (tempError) tempMsg(`讀取失敗：${tempError.message}`, true);
   const set = new Set(keys ?? []);
   for (const form of document.querySelectorAll('form.secret')) {
     const s = form.querySelector('.state');
@@ -396,6 +407,45 @@ async function loadSettings() {
     state.status?.last_fetch_error ? el('span', { class: 'bad' }, ` · Tellonym 抓取錯誤：${state.status.last_fetch_error}`) : '',
   );
 }
+
+// 臨時板規 (第6條): words that flag a post until a date. Flags only; nothing is skipped by itself.
+function tempMsg(text, bad = false) {
+  $('tempMsg').textContent = text;
+  $('tempMsg').className = `msg ${bad ? 'bad' : 'good'}`;
+}
+
+function renderTempRules() {
+  const now = Date.now();
+  $('tempList').replaceChildren(...state.tempRules.map((r) => {
+    const over = Date.parse(r.expires_at) <= now;
+    return el('li', { class: over ? 'over' : '' },
+      el('div', {}, el('b', {}, r.words.join('、')), el('div', { class: 'hint' }, over ? `已在 ${fmtTime(r.expires_at)} 到期，不再標記` : `標記到 ${fmtTime(r.expires_at)}`)),
+      el('div', { class: 'temp-btns' },
+        el('button', { type: 'button', class: 'ghost', onclick: (e) => changeTemp(e.target, () => sb.from('temp_rules').update({ expires_at: extendedExpiry(r.expires_at, 7) }).eq('id', r.id), '已延長一週') }, over ? '再用一週' : '延長一週'),
+        el('button', { type: 'button', class: 'ghost', onclick: (e) => changeTemp(e.target, () => sb.from('temp_rules').delete().eq('id', r.id), '已移除') }, '移除')));
+  }));
+  $('tempEmpty').hidden = state.tempRules.length > 0;
+}
+
+async function changeTemp(btn, run, done) {
+  btn.disabled = true; // a double tap must not add or extend twice
+  const { error } = await run();
+  btn.disabled = false;
+  if (error) { tempMsg(`沒有存成功：${error.message}`, true); return false; }
+  tempMsg(done);
+  const loadError = await loadTempRules();
+  if (loadError) tempMsg(`${done}，但清單讀取失敗：${loadError.message}`, true);
+  renderTempRules();
+  return true;
+}
+
+$('tempForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const words = parseWords($('tempWords').value);
+  if (!words.length) return tempMsg('請先填關鍵字', true);
+  const expires_at = extendedExpiry(new Date().toISOString(), Number($('tempDays').value));
+  if (await changeTemp(e.submitter ?? e.target.querySelector('button'), () => sb.from('temp_rules').insert({ words, expires_at }), '已加入，待處理的相關投稿會被標記')) $('tempWords').value = '';
+});
 
 for (const form of document.querySelectorAll('form.secret')) {
   form.addEventListener('submit', async (e) => {

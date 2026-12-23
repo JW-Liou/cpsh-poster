@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkText, flagTells } from '../site/rules.js';
+import { checkText, flagTells, parseWords, activeWords, extendedExpiry } from '../site/rules.js';
 
 const rules = (text) => checkText(text).map((f) => f.rule);
 const hitsOf = (text, rule) => checkText(text).find((f) => f.rule === rule)?.hits;
@@ -135,4 +135,37 @@ test('flagTells: a slightly longer resend of the same text is a repeat', () => {
 test('flagTells: posts of only symbols are not repeats of each other', () => {
   const flags = flagTells([tell(1, '???'), tell(2, '😂😂')]);
   assert.deepEqual(flags.get(2).map((f) => f.rule), ['4-5']);
+});
+
+// ---- 第6條 臨時板規: the editor's own words, with an end date ----
+const NOW = Date.parse('2026-12-23T00:00:00Z');
+const day = 86_400_000;
+
+test('parseWords: splits on 、 commas and spaces, drops blanks and repeats', () => {
+  assert.deepEqual(parseWords(' 校慶、抽獎，抽獎  Party '), ['校慶', '抽獎', 'Party']);
+  assert.deepEqual(parseWords(' 、， '), []);
+});
+
+test('activeWords: only rules that have not expired', () => {
+  const rows = [
+    { words: ['校慶', '抽獎'], expires_at: new Date(NOW + 1000).toISOString() },
+    { words: ['抽獎'], expires_at: new Date(NOW + day).toISOString() },
+    { words: ['舊事件'], expires_at: new Date(NOW).toISOString() },
+  ];
+  assert.deepEqual(activeWords(rows, NOW), ['校慶', '抽獎']);
+});
+
+test('extendedExpiry: adds to the time left, or starts from now once expired', () => {
+  assert.equal(extendedExpiry(new Date(NOW + 2 * day).toISOString(), 7, NOW), new Date(NOW + 9 * day).toISOString());
+  assert.equal(extendedExpiry(new Date(NOW - 2 * day).toISOString(), 7, NOW), new Date(NOW + 7 * day).toISOString());
+});
+
+test('flagTells: temporary words are flagged as 第6條, also when split up or in another case', () => {
+  const rule6 = (text, words) => flagTells([tell(1, text)], words).get(1).find((f) => f.rule === '第6條')?.hits;
+  assert.deepEqual(rule6('大家覺得校慶辦得怎麼樣', ['校慶', '抽獎']), ['校慶']);
+  assert.deepEqual(rule6('大家覺得校 . 慶辦得怎麼樣', ['校慶']), ['校慶']);
+  assert.deepEqual(rule6('下週要去 PARTY 的舉手', ['party']), ['party']);
+  assert.deepEqual(rule6('聽說🎁盒很好笑對吧', ['🎁盒']), ['🎁盒']);
+  assert.equal(rule6('今天便當盒忘記帶回家', ['🎁盒']), undefined); // the emoji is part of the word
+  assert.equal(rule6('大家覺得校慶辦得怎麼樣', []), undefined);
 });
