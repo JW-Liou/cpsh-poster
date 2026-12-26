@@ -104,3 +104,22 @@ table.nums thead th { color: var(--muted); font-weight: 400; font-size: 13px; }
 .legend { display: flex; gap: 14px; font-size: 13px; color: var(--ink); }
 .legend i, .tip i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
 .tip { position: absolute; top: 0; transform: translateX(-50%); padding: 6px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font-size: 13px; white-space: nowrap; pointer-events: none; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+
+/* 已發布: posts per day */
+.pub-panel { max-width: none; margin: 0 0 16px; }
+.pub-panel h3 { margin: 20px 0 6px; font-size: 15px; }
+.pub-panel h3 + .hint { margin: 0 0 6px; }
+.pub-panel .chart-wrap, .pub-panel table.nums { max-width: 720px; }
+@media (min-width: 720px) { .pub-panel .tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.day-list { display: grid; gap: 2px; margin-bottom: 8px; max-width: 720px; }
+.day-row { display: grid; grid-template-columns: 6.2em minmax(0, 1fr) 4em; gap: 8px; align-items: center; width: 100%; min-height: 44px; padding: 0 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); text-align: left; font-variant-numeric: tabular-nums; }
+button.day-row:hover { background: rgba(0,0,0,.04); }
+button.day-row[aria-pressed="true"] { border-color: var(--ink); font-weight: 700; }
+.day-row.none { min-height: 32px; color: var(--muted); }
+.day-track i { display: block; height: 14px; border-radius: 0 4px 4px 0; background: var(--series-2); }
+.day-n { text-align: right; }
+.pub-panel summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; }
+.pub-panel summary::before { content: '▸'; margin-right: 6px; }
+.pub-panel details[open] > summary::before { content: '▾'; }
+.day-head { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 8px 0 -4px; font-size: 17px; scroll-margin-top: 130px; }
+.day-head .hint { font-weight: 400; }

@@ -1,7 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { renderImages } from './render.js';
-import { renderStats } from './statsview.js';
+import { renderStats, renderPublished } from './statsview.js';
+import { publishStats, latestRows, groupByDay, dayBounds, dayLabel } from './stats.js';
 import { flagTells, parseWords, activeWords, extendedExpiry } from './rules.js';
 import { IMAGE_MIME, imagePath, textToPublish, cardActions, isMakeWebhookUrl, nextFontSize, visiblePage, cardKey, syncChildren, mergeTells } from './logic.js';
 
@@ -15,7 +16,8 @@ const TABS = [
   { id: 'failed', label: '失敗', match: (t) => t.status === 'failed' },
 ];
 
-const state = { session: null, tells: [], tab: 'queue', status: null, flags: new Map(), check: 'all', tempRules: [] };
+const state = { session: null, tells: [], tab: 'queue', status: null, flags: new Map(), check: 'all', tempRules: [],
+  history: [], historyError: null, day: null, dayError: null }; // 已發布: rows for the statistics, and the day picked
 // Sub-filter of 待處理 by the free 板規 check (rules.js). Nothing is skipped automatically.
 const CHECKS = [
   { id: 'all', label: '全部', match: () => true },
@@ -105,14 +107,39 @@ async function loadTempRules() {
   return error;
 }
 
+/** Every finished post, as light rows: the list itself only holds the latest ones. */
+async function loadHistory() {
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from('tells').select('id,status,received_at,published_at')
+      .in('status', ['published', 'skipped']).order('id').range(from, from + 999);
+    if (error) { state.historyError = error.message; return; } // keep the numbers we had
+    rows.push(...data);
+    if (data.length < 1000) break;
+  }
+  state.history = rows;
+  state.historyError = null;
+}
+
+/** All posts published on one day, however old. */
+async function loadDay(day) {
+  if (!day) return [];
+  const [from, to] = dayBounds(day);
+  const { data, error } = await sb.from('tells').select('*').eq('status', 'published').gte('published_at', from).lt('published_at', to).limit(1000);
+  if (state.day === day) state.dayError = error?.message ?? null;
+  return data ?? [];
+}
+
 const RECENT_MAX = 500;
 async function loadQueue() {
   // Finished posts: the latest 500. Posts still waiting for a decision: all, however old.
   const latest = () => sb.from('tells').select('*').order('received_at', { ascending: false, nullsFirst: false });
-  const [recent, waiting, tempError] = await Promise.all([
+  const [recent, waiting, dayRows, tempError] = await Promise.all([
     latest().limit(RECENT_MAX),
     latest().in('status', ['new', 'publishing', 'failed']).limit(1000),
+    loadDay(state.day),
     loadTempRules(),
+    loadHistory(),
     loadStatus(),
   ]);
   const error = recent.error ?? waiting.error;
@@ -120,7 +147,7 @@ async function loadQueue() {
     $('statusLine').replaceChildren(el('span', { class: 'bad' }, `讀取失敗：${error.message}`));
     return;
   }
-  state.tells = mergeTells(recent.data, waiting.data);
+  state.tells = mergeTells(mergeTells(recent.data, waiting.data), dayRows);
   state.more = recent.data.length === RECENT_MAX; // older 已發布／已略過 are not loaded
   renderQueue();
   if (tempError) alertInline(`臨時板規讀取失敗，這次沒有檢查：${tempError.message}`);
@@ -148,8 +175,54 @@ function renderTabs() {
     return el('button', {
       type: 'button', role: 'tab', 'aria-selected': String(tab.id === state.tab),
       onclick: () => { state.tab = tab.id; renderQueue(); },
-    }, `${tab.label} ${list.length}${state.more && ['published', 'skipped'].includes(tab.id) ? '+' : ''}`, flagged ? el('span', { class: 'warn-count' }, ` ⚠${flagged}`) : null);
+    }, `${tab.label} ${tabCount(tab, list)}`, flagged ? el('span', { class: 'warn-count' }, ` ⚠${flagged}`) : null);
   }));
+}
+
+/** 已發布 and 已略過 are counted over all posts, not just the loaded ones. */
+function tabCount(tab, list) {
+  if (!['published', 'skipped'].includes(tab.id)) return list.length;
+  if (state.history.length) return latestRows(state.history, state.tells).filter(tab.match).length;
+  return `${list.length}${state.more ? '+' : ''}`;
+}
+
+/** Show only one day's posts (null = all days). */
+async function pickDay(day) {
+  state.day = day;
+  state.dayError = null;
+  renderQueue();
+  $('grid').querySelector('.day-head')?.scrollIntoView({ block: 'start' });
+  if (!day) return;
+  const rows = await loadDay(day);
+  if (state.day !== day) return; // another day was picked meanwhile
+  state.tells = mergeTells(state.tells, rows);
+  renderQueue();
+}
+
+const heads = new Map(); // day -> {key, node}, kept like the cards so a redraw does not lose the focus
+/** 已發布 under date headings; the cards themselves are made by `node`. */
+function publishedNodes(list, stats, node) {
+  let groups = groupByDay(list);
+  if (state.day) {
+    groups = groups.filter((g) => g.day === state.day);
+    if (!groups.length) groups = [{ day: state.day, tells: [] }];
+  }
+  return groups.flatMap(({ day, tells }) => {
+    const n = stats.days.find((d) => d.day === day)?.n ?? tells.length;
+    const missing = n > tells.length;
+    const key = JSON.stringify([day, n, tells.length, state.day, state.dayError]);
+    let head = heads.get(day);
+    if (head?.key !== key) {
+      head = { key, node: el('h3', { class: 'day-head' },
+        `${day ? dayLabel(day) : '日期不明'} ${n} 篇`,
+        missing ? el('span', { class: 'hint' }, state.day ? (state.dayError ? '' : '讀取中…') : `這裡先列出 ${tells.length} 篇`) : null,
+        state.day && state.dayError ? el('span', { class: 'bad' }, `讀取失敗：${state.dayError}`) : null,
+        state.day ? el('button', { type: 'button', class: 'ghost', onclick: () => pickDay(null) }, '看全部日期')
+          : missing ? el('button', { type: 'button', class: 'ghost', onclick: () => pickDay(day) }, '看這天全部') : null) };
+      heads.set(day, head);
+    }
+    return [head.node, ...tells.map(node)];
+  });
 }
 
 function renderChecks(list) {
@@ -172,7 +245,7 @@ function renderQueue() {
   if (tab.id === 'queue') list = list.filter(CHECKS.find((c) => c.id === state.check).match);
   $('empty').hidden = list.length > 0;
   const now = Date.now();
-  const nodes = list.map((t) => {
+  const cardNode = (t) => {
     const flags = t.status === 'published' ? [] : state.flags.get(t.id) ?? []; // 已略過 and 失敗 can still be published
     const key = cardKey(t, now) + JSON.stringify(flags);
     let c = cards.get(t.id);
@@ -181,11 +254,19 @@ function renderQueue() {
       cards.set(t.id, c);
     }
     return c.node;
-  });
-  for (const gone of syncChildren($('grid'), nodes)) lazyPaint.unobserve(gone.querySelector('.thumb'));
+  };
+  const published = tab.id === 'published';
+  const stats = published ? publishStats(latestRows(state.history, state.tells), now) : null;
+  $('pubStats').hidden = !published;
+  if (published) renderPublished($('pubStats'), stats, { day: state.day, error: state.historyError, onPick: pickDay });
+  const nodes = published ? publishedNodes(list, stats, cardNode) : list.map(cardNode);
+  for (const gone of syncChildren($('grid'), nodes)) {
+    const thumb = gone.querySelector('.thumb'); // a date heading has none
+    if (thumb) lazyPaint.unobserve(thumb);
+  }
   for (const n of nodes) {
     const thumb = n.querySelector('.thumb');
-    if (!thumb.painted) lazyPaint.observe(thumb); // e.g. a card back from another tab
+    if (thumb && !thumb.painted) lazyPaint.observe(thumb); // e.g. a card back from another tab
   }
   const ids = new Set(state.tells.map((t) => t.id));
   for (const id of cards.keys()) if (!ids.has(id)) cards.delete(id);
@@ -471,6 +552,7 @@ for (const form of document.querySelectorAll('form.secret')) {
 $('homeLink').addEventListener('click', () => {
   state.tab = 'queue';
   state.check = 'all';
+  state.day = null;
   if (state.session && !$('view-queue').hidden) renderQueue(); // already on the list: no page change follows
   window.scrollTo(0, 0);
 });

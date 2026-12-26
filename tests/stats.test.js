@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { taipeiDay, tellStats, followerSeries } from '../site/stats.js';
+import { taipeiDay, tellStats, followerSeries, publishStats, latestRows, groupByDay, dayBounds, dayLabel } from '../site/stats.js';
 
 // 2026-12-16 12:00 Taipei = 04:00 UTC
 const NOW = Date.parse('2026-12-16T04:00:00Z');
@@ -77,4 +77,69 @@ test('followerSeries: one point per day from snapshots, gaps left out, oldest fi
     { day: '2026-12-14', followers: 110 },
     { day: '2026-12-16', followers: 120 },
   ]);
+});
+
+// ---- 已發布: posts per day ----
+const pub = (published_at, received_at = null, id = 0) => ({ id, status: 'published', published_at, received_at });
+
+test('publishStats: posts per Taipei day, newest first, days without posts are 0', () => {
+  const s = publishStats([
+    pub('2026-12-16T01:00:00Z'), pub('2026-12-15T16:30:00Z'), // both 12/16 in Taipei
+    pub('2026-12-15T02:00:00Z'),
+    pub('2026-12-13T02:00:00Z'), pub('2026-12-13T03:00:00Z'), pub('2026-12-13T04:00:00Z'),
+    { id: 9, status: 'new', received_at: '2026-12-16T01:00:00Z' },
+  ], NOW);
+  assert.deepEqual(s.days, [
+    { day: '2026-12-16', n: 2 }, { day: '2026-12-15', n: 1 }, { day: '2026-12-14', n: 0 }, { day: '2026-12-13', n: 3 },
+  ]);
+  assert.equal(s.total, 6);
+  assert.equal(s.today, 2);
+  assert.equal(s.yesterday, 1);
+  assert.equal(s.activeDays, 3);
+  assert.equal(s.perActiveDay, 2); // 6 posts on 3 days
+  assert.deepEqual(s.best, { day: '2026-12-13', n: 3 });
+});
+
+test('publishStats: last 7 days include today and leave out the 8th', () => {
+  const s = publishStats([pub('2026-12-16T01:00:00Z'), pub('2026-12-10T01:00:00Z'), pub('2026-12-09T01:00:00Z')], NOW);
+  assert.equal(s.week, 2);
+});
+
+test('publishStats: months newest first, posting hours, wait and share published', () => {
+  const s = publishStats([
+    pub('2026-12-01T00:10:00Z', '2026-11-30T23:10:00Z'), // 08:10 Taipei, waited 1h
+    pub('2026-11-30T16:10:00Z', '2026-11-30T13:10:00Z'), // 12/1 00:10 Taipei, waited 3h
+    pub('2026-11-20T00:10:00Z', '2026-11-19T00:10:00Z'), // waited 24h
+    { id: 5, status: 'skipped', received_at: '2026-12-01T00:00:00Z' },
+  ], NOW);
+  assert.deepEqual(s.months, [{ month: '2026-12', n: 2, days: 1 }, { month: '2026-11', n: 1, days: 1 }]);
+  assert.equal(s.hours[8], 2);
+  assert.equal(s.hours[0], 1);
+  assert.equal(s.medianWaitMs, 3 * 3600_000);
+  assert.equal(s.skipped, 1);
+  assert.equal(s.share, 0.75);
+});
+
+test('publishStats: nothing published yet', () => {
+  const s = publishStats([], NOW);
+  assert.deepEqual([s.total, s.today, s.week, s.activeDays, s.perActiveDay, s.best, s.share, s.medianWaitMs], [0, 0, 0, 0, null, null, null, null]);
+  assert.deepEqual(s.days, []);
+});
+
+test('latestRows: the loaded list wins over the statistics rows, each post once', () => {
+  const rows = [{ id: 1, status: 'published' }, { id: 2, status: 'skipped' }];
+  const tells = [{ id: 2, status: 'published' }, { id: 3, status: 'new' }];
+  assert.deepEqual(latestRows(rows, tells), [{ id: 1, status: 'published' }, { id: 2, status: 'published' }, { id: 3, status: 'new' }]);
+});
+
+test('groupByDay: by the day it was published, newest first', () => {
+  const a = pub('2026-12-15T02:00:00Z', '2026-12-01T00:00:00Z', 1);
+  const b = pub('2026-12-15T16:30:00Z', '2026-11-01T00:00:00Z', 2);
+  const c = pub('2026-12-15T03:00:00Z', '2026-12-02T00:00:00Z', 3);
+  assert.deepEqual(groupByDay([a, b, c]).map((g) => [g.day, g.tells.map((t) => t.id)]), [['2026-12-16', [2]], ['2026-12-15', [3, 1]]]);
+});
+
+test('dayBounds and dayLabel use the Taipei day', () => {
+  assert.deepEqual(dayBounds('2026-12-31'), ['2026-12-30T16:00:00.000Z', '2026-12-31T16:00:00.000Z']);
+  assert.equal(dayLabel('2026-12-26'), '12/26（六）');
 });

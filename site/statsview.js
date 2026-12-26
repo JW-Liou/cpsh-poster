@@ -1,5 +1,5 @@
 // The 數據 page: submission stats from the tells table + Instagram stats saved by the stats function.
-import { tellStats, followerSeries } from './stats.js';
+import { tellStats, followerSeries, dayLabel } from './stats.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const COLORS = { received: 'var(--series-1)', published: 'var(--series-2)' };
@@ -227,4 +227,58 @@ export async function renderStats(sb, root) {
     await renderStats(sb, root);
   };
   root.replaceChildren(tellsSection(tellStats(tells)), igSection(snaps, status, onRefresh));
+}
+
+// ---- 已發布: the panel above the posts ----
+const DAYS_STEP = 7;
+const panel = { root: null, key: '', shown: DAYS_STEP, more: false }; // what the user opened stays open across redraws
+
+/**
+ * Posts per day (press a day to see only its posts) and a few more numbers.
+ * @param {ReturnType<import('./stats.js').publishStats>} s
+ * @param {{day: string|null, error: string|null, onPick: (day: string|null) => void}} view
+ */
+export function renderPublished(root, s, { day, error, onPick }) {
+  const key = JSON.stringify([s, day, error, panel.shown]);
+  if (panel.root === root && panel.key === key) return; // nothing changed: keep focus and open charts
+  Object.assign(panel, { root, key });
+  const again = () => renderPublished(root, s, { day, error, onPick });
+
+  const max = Math.max(1, ...s.days.map((d) => d.n));
+  const rows = s.days.slice(0, panel.shown).map((d) => {
+    const body = [
+      el('span', { class: 'day-name' }, dayLabel(d.day)),
+      el('span', { class: 'day-track' }, el('i', { style: `width:${(d.n / max) * 100}%` })),
+      el('span', { class: 'day-n' }, `${fmtNum(d.n)} 篇`)];
+    if (!d.n) return el('div', { class: 'day-row none' }, ...body);
+    return el('button', { type: 'button', class: 'day-row', 'aria-pressed': String(d.day === day), onclick: () => onPick(d.day === day ? null : d.day) }, ...body);
+  });
+  const older = s.days.length - panel.shown;
+
+  const more = el('details', { open: panel.more, ontoggle: (e) => { panel.more = e.target.open; } },
+    el('summary', {}, '更多統計'),
+    el('h3', {}, '每月發文'),
+    el('table', { class: 'nums' },
+      el('thead', {}, el('tr', {}, el('th', {}, '月份'), el('th', {}, '篇數'), el('th', {}, '有發文的天數'))),
+      el('tbody', {}, ...s.months.map((m) => el('tr', {}, el('th', {}, `${m.month.slice(0, 4)} 年 ${Number(m.month.slice(5))} 月`), el('td', {}, fmtNum(m.n)), el('td', {}, fmtNum(m.days)))))),
+    el('h3', {}, '都在幾點發文'),
+    barChart(s.hours.map((n, h) => ({ label: String(h), tip: `${h}:00–${h}:59`, values: [n] })), [{ name: '發文', color: COLORS.published }], { labelEvery: 6 }),
+    el('h3', {}, '發布和略過'),
+    el('p', {}, s.share == null ? '—' : `處理過的投稿有 ${Math.round(s.share * 100)}% 發布（發布 ${fmtNum(s.total)}、略過 ${fmtNum(s.skipped)}）`));
+
+  root.replaceChildren(el('section', { class: 'panel pub-panel' },
+    el('h2', {}, '發文統計'),
+    error ? el('p', { class: 'bad' }, `統計讀取失敗，數字可能不完整：${error}`) : null,
+    el('div', { class: 'tiles' },
+      tile('今天', `${fmtNum(s.today)} 篇`, `昨天 ${fmtNum(s.yesterday)} 篇`),
+      tile('近 7 天', `${fmtNum(s.week)} 篇`, '含今天'),
+      tile('全部', `${fmtNum(s.total)} 篇`, `${fmtNum(s.activeDays)} 天有發文`),
+      tile('平均一天', s.perActiveDay == null ? '—' : `${fmtNum(Math.round(s.perActiveDay))} 篇`, '只算有發文的日子'),
+      tile('最多的一天', s.best ? `${fmtNum(s.best.n)} 篇` : '—', s.best ? dayLabel(s.best.day) : null),
+      tile('等多久發布', fmtWait(s.medianWaitMs), '中位數')),
+    el('h3', {}, '每天發文數'),
+    el('p', { class: 'hint' }, '按日期可以只看那天的貼文。'),
+    el('div', { class: 'day-list' }, ...rows),
+    older > 0 ? el('button', { type: 'button', class: 'ghost', onclick: () => { panel.shown += DAYS_STEP * 2; again(); } }, `看更早的日子（還有 ${older} 天）`) : null,
+    more));
 }
